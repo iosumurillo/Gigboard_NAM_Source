@@ -50,8 +50,19 @@ static void set_err(char* err, size_t err_size, const char* fmt, ...)
   va_end(ap);
 }
 
-bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tramp_in[32], uint32_t engine_vtable,
-                               uint32_t orig_fn, uint32_t slot_idx, ElfPatchResult* result, char* err, size_t err_size)
+typedef struct
+{
+  uint32_t cave_off;
+  uint32_t cave_vaddr;
+  uint32_t bss_vaddr;
+} ElfCaveAlloc;
+
+/* Shared ELF32 ARM phdr parser and inter-segment code-cave / BSS slot allocator.
+ * Reserves `code_len` bytes from the verified-zero gap immediately after the
+ * single R+E PT_LOAD segment and `bss_bytes` bytes at the end of the single R+W
+ * PT_LOAD segment's p_memsz. Updates the ELF headers only after all checks pass. */
+static bool elf_reserve_cave_and_bss(uint8_t* data, size_t data_len, uint32_t code_len, uint32_t bss_bytes,
+                                      ElfCaveAlloc* out_alloc, char* err, size_t err_size)
 {
   if (data_len < 52)
   {
@@ -118,27 +129,6 @@ bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tram
     phdrs[i].p_align = rd32(data, off + 28);
   }
 
-  uint32_t slot = slot_idx ? slot_idx : PROCESS_SLOT;
-  uint32_t slot_vaddr = engine_vtable + slot * 4;
-  uint32_t slot_file_offset = slot_vaddr - VADDR_BASE;
-  if ((size_t)slot_file_offset + 4 > data_len)
-  {
-    set_err(err, err_size, "vtable slot file offset out of bounds");
-    free(phdrs);
-    return false;
-  }
-
-  uint32_t orig_val = rd32(data, slot_file_offset);
-  if (orig_val != orig_fn)
-  {
-    set_err(err, err_size,
-            "REFUSING: AnxietyOD vtable slot @ 0x%x holds 0x%x, expected 0x%x -- wrong binary / wrong --model / "
-            "already patched / stale offsets -- re-verify before proceeding.",
-            (unsigned)slot_file_offset, (unsigned)orig_val, (unsigned)orig_fn);
-    free(phdrs);
-    return false;
-  }
-
   int code_idx = -1, data_idx = -1, code_count = 0, data_count = 0;
   for (uint16_t i = 0; i < e_phnum; ++i)
   {
@@ -167,15 +157,12 @@ bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tram
 
   Phdr* code_seg = &phdrs[code_idx];
   Phdr* data_seg = &phdrs[data_idx];
-
   uint32_t code_file_end = code_seg->p_offset + code_seg->p_filesz;
 
   int next_idx = -1;
   for (uint16_t i = 0; i < e_phnum; ++i)
   {
-    if (phdrs[i].p_type != PT_LOAD)
-      continue;
-    if ((int)i == code_idx)
+    if (phdrs[i].p_type != PT_LOAD || (int)i == code_idx)
       continue;
     if (phdrs[i].p_offset < code_file_end)
       continue;
@@ -184,19 +171,20 @@ bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tram
   }
   if (next_idx == -1)
   {
-    set_err(err, err_size, "REFUSING: no later PT_LOAD segment found to bound the code cave -- binary layout "
-                            "changed, re-verify before proceeding.");
+    set_err(err, err_size,
+            "REFUSING: no later PT_LOAD segment found to bound the code cave -- binary layout "
+            "changed, re-verify before proceeding.");
     free(phdrs);
     return false;
   }
 
   uint32_t gap_size = phdrs[next_idx].p_offset - code_file_end;
-  if (gap_size < TRAMP_CODE_LEN)
+  if (gap_size < code_len || (size_t)code_file_end + code_len > data_len)
   {
     set_err(err, err_size,
             "REFUSING: no verified-zero, currently-unmapped-by-any-segment gap of >= %u bytes found right after "
             "the R+E segment's file end -- binary layout changed, re-verify before proceeding.",
-            TRAMP_CODE_LEN);
+            code_len);
     free(phdrs);
     return false;
   }
@@ -204,50 +192,179 @@ bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tram
   {
     if (data[code_file_end + i] != 0)
     {
-      set_err(err, err_size, "REFUSING: inter-segment gap is not genuinely dead space (non-zero byte at offset "
-                              "0x%x) -- binary layout changed, re-verify before proceeding.",
+      set_err(err, err_size,
+              "REFUSING: inter-segment gap is not genuinely dead space (non-zero byte at offset "
+              "0x%x) -- binary layout changed, re-verify before proceeding.",
               (unsigned)(code_file_end + i));
       free(phdrs);
       return false;
     }
   }
 
-  uint32_t cave_off = code_file_end;
-  uint32_t tramp_base_vaddr = code_seg->p_vaddr + code_seg->p_filesz;
-  /* Only reclaim the TRAMP_CODE_LEN bytes actually used, not the whole
-   * gap_size -- growing by the full gap (the original single-hijack
-   * behavior) ate every byte of dead space on the FIRST call, leaving
-   * nothing for a second hijack (Anxiety OD V2) to reclaim its own trampoline
-   * from in the same cave. The untouched remainder stays exactly what it
-   * already was in the stock binary: file bytes not covered by any PT_LOAD's
-   * p_filesz/p_memsz -- ordinary inter-segment padding, not read/mapped by
-   * the ELF loader either way, so this changes nothing about how the
-   * binary boots or runs. */
-  uint32_t new_code_filesz = code_seg->p_filesz + TRAMP_CODE_LEN;
-  uint32_t new_code_memsz = code_seg->p_memsz + TRAMP_CODE_LEN;
+  out_alloc->cave_off = code_file_end;
+  out_alloc->cave_vaddr = code_seg->p_vaddr + code_seg->p_filesz;
+  out_alloc->bss_vaddr = data_seg->p_vaddr + data_seg->p_memsz;
 
-  uint32_t hook_slot_addr = data_seg->p_vaddr + data_seg->p_memsz;
-  uint32_t new_data_memsz = data_seg->p_memsz + 4;
+  size_t code_phdr_base = (size_t)e_phoff + (size_t)code_idx * e_phentsize;
+  wr32(data, code_phdr_base + PHDR_OFF_FILESZ, code_seg->p_filesz + code_len);
+  wr32(data, code_phdr_base + PHDR_OFF_MEMSZ, code_seg->p_memsz + code_len);
+
+  size_t data_phdr_memsz_off = (size_t)e_phoff + (size_t)data_idx * e_phentsize + PHDR_OFF_MEMSZ;
+  wr32(data, data_phdr_memsz_off, data_seg->p_memsz + bss_bytes);
+
+  free(phdrs);
+  return true;
+}
+
+bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tramp_in[32], uint32_t engine_vtable,
+                               uint32_t orig_fn, uint32_t slot_idx, ElfPatchResult* result, char* err, size_t err_size)
+{
+  uint32_t slot = slot_idx ? slot_idx : PROCESS_SLOT;
+  uint32_t slot_vaddr = engine_vtable + slot * 4;
+  uint32_t slot_file_offset = slot_vaddr - VADDR_BASE;
+  if (data_len < 52 || (size_t)slot_file_offset + 4 > data_len)
+  {
+    set_err(err, err_size, "vtable slot file offset out of bounds");
+    return false;
+  }
+
+  uint32_t orig_val = rd32(data, slot_file_offset);
+  if (orig_val != orig_fn)
+  {
+    set_err(err, err_size,
+            "REFUSING: AnxietyOD vtable slot @ 0x%x holds 0x%x, expected 0x%x -- wrong binary / wrong --model / "
+            "already patched / stale offsets -- re-verify before proceeding.",
+            (unsigned)slot_file_offset, (unsigned)orig_val, (unsigned)orig_fn);
+    return false;
+  }
+
+  ElfCaveAlloc alloc;
+  if (!elf_reserve_cave_and_bss(data, data_len, TRAMP_CODE_LEN, 4u, &alloc, err, err_size))
+    return false;
 
   uint8_t tramp[32];
   memcpy(tramp, tramp_in, 32);
-  wr32(tramp, 20, hook_slot_addr);
+  wr32(tramp, 20, alloc.bss_vaddr);
   wr32(tramp, 24, orig_fn);
 
-  memcpy(data + cave_off, tramp, TRAMP_CODE_LEN);
+  memcpy(data + alloc.cave_off, tramp, TRAMP_CODE_LEN);
+  wr32(data, slot_file_offset, alloc.cave_vaddr);
 
-  size_t code_phdr_base = (size_t)e_phoff + (size_t)code_idx * e_phentsize;
-  wr32(data, code_phdr_base + PHDR_OFF_FILESZ, new_code_filesz);
-  wr32(data, code_phdr_base + PHDR_OFF_MEMSZ, new_code_memsz);
+  result->hook_slot_addr = alloc.bss_vaddr;
+  result->trampoline_vaddr = alloc.cave_vaddr;
+  return true;
+}
 
-  size_t data_phdr_memsz_off = (size_t)e_phoff + (size_t)data_idx * e_phentsize + PHDR_OFF_MEMSZ;
-  wr32(data, data_phdr_memsz_off, new_data_memsz);
+static uint32_t encode_movw_ip(uint32_t addr)
+{
+  uint32_t lo = addr & 0xffffu;
+  return 0xe300c000u | ((lo & 0xf000u) << 4) | (lo & 0x0fffu);
+}
 
-  wr32(data, slot_file_offset, tramp_base_vaddr);
+static uint32_t encode_movt_ip(uint32_t addr)
+{
+  uint32_t hi = (addr >> 16) & 0xffffu;
+  return 0xe340c000u | ((hi & 0xf000u) << 4) | (hi & 0x0fffu);
+}
 
-  free(phdrs);
+bool nam_elf_patch_amp_ui(uint8_t* data, size_t data_len, const uint8_t* stub_bin, size_t stub_len,
+                          AmpUiPatchResult* result, char* err, size_t err_size)
+{
+  static const uint32_t kDescSitesVa[2] = {0x3ece34u, 0x3ed2f0u};
+  static const uint32_t kDescExpected[5] = {0xe3a02f5bu, 0xe30f309cu, 0xe3403315u, 0xe28d1f4eu, 0xe0223592u};
+  static const uint32_t kTagSitesVa[2] = {0x3ece98u, 0x3ed354u};
+  static const uint32_t kTagExpected[3] = {0xe30b3990u, 0xe3403181u, 0xe7931105u};
+  static const uint32_t kBlxIp = 0xe12fff3cu;
+  static const uint32_t kAddR1Sp312 = 0xe28d1f4eu;
+  static const uint32_t kArmNop = 0xe1a00000u;
 
-  result->hook_slot_addr = hook_slot_addr;
-  result->trampoline_vaddr = tramp_base_vaddr;
+  if (!stub_bin || stub_len < 16u || (stub_len & 3u) != 0u || stub_len > 1024u)
+  {
+    set_err(err, err_size, "invalid UI trampoline stub length (%zu)", stub_len);
+    return false;
+  }
+
+  for (size_t s = 0; s < 2; ++s)
+  {
+    uint32_t fo = kDescSitesVa[s] - VADDR_BASE;
+    if ((size_t)fo + 20u > data_len)
+    {
+      set_err(err, err_size, "UI desc site 0x%x out of bounds", kDescSitesVa[s]);
+      return false;
+    }
+    for (size_t w = 0; w < 5; ++w)
+    {
+      uint32_t got = rd32(data, (size_t)fo + w * 4u);
+      if (got != kDescExpected[w])
+      {
+        set_err(err, err_size, "REFUSING: UI desc site @ 0x%x word %zu holds 0x%08x, expected 0x%08x",
+                kDescSitesVa[s], w, got, kDescExpected[w]);
+        return false;
+      }
+    }
+  }
+
+  for (size_t s = 0; s < 2; ++s)
+  {
+    uint32_t fo = kTagSitesVa[s] - VADDR_BASE;
+    if ((size_t)fo + 12u > data_len)
+    {
+      set_err(err, err_size, "UI tag site 0x%x out of bounds", kTagSitesVa[s]);
+      return false;
+    }
+    for (size_t w = 0; w < 3; ++w)
+    {
+      uint32_t got = rd32(data, (size_t)fo + w * 4u);
+      if (got != kTagExpected[w])
+      {
+        set_err(err, err_size, "REFUSING: UI tag site @ 0x%x word %zu holds 0x%08x, expected 0x%08x",
+                kTagSitesVa[s], w, got, kTagExpected[w]);
+        return false;
+      }
+    }
+  }
+
+  ElfCaveAlloc alloc;
+  if (!elf_reserve_cave_and_bss(data, data_len, (uint32_t)stub_len, 8u, &alloc, err, err_size))
+    return false;
+
+  uint32_t desc_slot = alloc.bss_vaddr;
+  uint32_t tag_slot = alloc.bss_vaddr + 4u;
+  uint32_t desc_entry = alloc.cave_vaddr + 0x00u;
+  uint32_t tag_entry = alloc.cave_vaddr + 0x04u;
+
+  memcpy(data + alloc.cave_off, stub_bin, stub_len);
+  wr32(data, (size_t)alloc.cave_off + 0x08u, desc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x0cu, tag_slot);
+
+  uint32_t desc_patch[5] = {
+      encode_movw_ip(desc_entry),
+      encode_movt_ip(desc_entry),
+      kBlxIp,
+      kAddR1Sp312,
+      kArmNop,
+  };
+  for (size_t s = 0; s < 2; ++s)
+  {
+    uint32_t fo = kDescSitesVa[s] - VADDR_BASE;
+    for (size_t w = 0; w < 5; ++w)
+      wr32(data, (size_t)fo + w * 4u, desc_patch[w]);
+  }
+
+  uint32_t tag_patch[3] = {
+      encode_movw_ip(tag_entry),
+      encode_movt_ip(tag_entry),
+      kBlxIp,
+  };
+  for (size_t s = 0; s < 2; ++s)
+  {
+    uint32_t fo = kTagSitesVa[s] - VADDR_BASE;
+    for (size_t w = 0; w < 3; ++w)
+      wr32(data, (size_t)fo + w * 4u, tag_patch[w]);
+  }
+
+  result->ui_desc_slot_addr = desc_slot;
+  result->ui_tag_slot_addr = tag_slot;
+  result->stub_vaddr = alloc.cave_vaddr;
   return true;
 }

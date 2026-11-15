@@ -3777,3 +3777,250 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     }
   }
 }
+
+namespace
+{
+
+// Custom UI descriptor resolver for UI_ID >= 0x35 (custom amps 53..60).
+// Stock Evil stores 53 entries (0x00..0x34) of 13 slots * 7 uint32 words (364 bytes)
+// at 0x0315f09c, and 53 C-string tags at 0x0181b990. Cloned at runtime from
+// template UI_ID 0x0f ('85M-2Lead') preserving prop_name and flags so presets
+// and parameter offsets stay 100% intact while display labels and slot order
+// adapt per custom amplifier.
+struct AmpUiSlot
+{
+  const char* label_full;
+  const char* label_med;
+  const char* label_short;
+  const char* label_line1;
+  const char* label_line2;
+  const char* prop_name;
+  uintptr_t flags;
+};
+
+#if defined(__arm__)
+static_assert(sizeof(AmpUiSlot) == 28, "AmpUiSlot must match 28-byte ARM32 Evil UI slot layout");
+#endif
+
+static constexpr uint32_t kUiStockCount = 53u;
+static constexpr size_t kUiSlotsPerAmp = 13u;
+static constexpr uint32_t kUiTemplateId = 0x0fu;
+static constexpr uint32_t kUiCustomBaseId = 0x35u;
+static constexpr uint32_t kUiCustomCount = 8u;
+
+#if defined(__arm__)
+static constexpr uintptr_t kStockUiDescTableVa = 0x0315f09cu;
+static constexpr uintptr_t kStockUiTagTableVa = 0x0181b990u;
+#endif
+
+struct UiLabelSet
+{
+  const char* full;
+  const char* med;
+  const char* shrt;
+  const char* line1;
+  const char* line2;
+};
+
+struct CustomUiProfile
+{
+  const char* tag;
+  UiLabelSet gain;
+  UiLabelSet master;
+  UiLabelSet level;
+  UiLabelSet toggle;
+};
+
+static const CustomUiProfile kCustomUiProfiles[kUiCustomCount] = {
+    // 0x35 (53): Mesa Triple Crown Ch2
+    {"MesaTC2",
+     {"Gain", "Gain", "Gain", "", "Gain"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"Tight", "Tight", "Tight", "", "Tight"}},
+    // 0x36 (54): Mesa Lone Star
+    {"MesaLoneStar",
+     {"Gain", "Gain", "Gain", "", "Gain"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"5U4GB Rect", "5U4GB Rect", "5U4GB", "5U4GB", "Rect"}},
+    // 0x37 (55): Mesa Triple Crown Lead
+    {"MesaTCLead",
+     {"Gain", "Gain", "Gain", "", "Gain"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"Tight", "Tight", "Tight", "", "Tight"}},
+    // 0x38 (56): Dumble Steel String Singer
+    {"DumbleSSS",
+     {"Gain", "Gain", "Gain", "", "Gain"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"Bright", "Bright", "Bright", "", "Bright"}},
+    // 0x39 (57): Dumble Overdrive Special
+    {"DumbleODS",
+     {"Drive", "Drive", "Drive", "", "Drive"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"FET Input", "FET Input", "FET", "FET", "Input"}},
+    // 0x3a (58): Elmwood Bonneville 50
+    {"ElmwoodB50",
+     {"Drive", "Drive", "Drive", "", "Drive"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"Bright", "Bright", "Bright", "", "Bright"}},
+    // 0x3b (59): IRENE
+    {"IreneClean",
+     {"Gain", "Gain", "Gain", "", "Gain"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"Air Bright", "Air Bright", "AirBrt", "Air", "Bright"}},
+    // 0x3c (60): JON
+    {"JonOverdrive",
+     {"Drive", "Drive", "Drive", "", "Drive"},
+     {"Master", "Master", "Master", "", "Master"},
+     {"Level", "Level", "Level", "", "Level"},
+     {"Bright", "Bright", "Bright", "", "Bright"}},
+};
+
+static pthread_mutex_t g_ui_desc_mu = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<bool> g_ui_desc_ready{false};
+static AmpUiSlot g_custom_ui_descs[kUiCustomCount][kUiSlotsPerAmp]{};
+
+#if !defined(__arm__)
+static const AmpUiSlot* g_test_stock_desc_base = nullptr;
+static const char* const* g_test_stock_tag_base = nullptr;
+#endif
+
+static inline const AmpUiSlot* stock_ui_desc_base()
+{
+#if defined(__arm__)
+  return reinterpret_cast<const AmpUiSlot*>(kStockUiDescTableVa);
+#else
+  return g_test_stock_desc_base;
+#endif
+}
+
+static inline const char* const* stock_ui_tag_base()
+{
+#if defined(__arm__)
+  return reinterpret_cast<const char* const*>(kStockUiTagTableVa);
+#else
+  return g_test_stock_tag_base;
+#endif
+}
+
+static void apply_ui_labels(AmpUiSlot& slot, const UiLabelSet& labels)
+{
+  slot.label_full = labels.full;
+  slot.label_med = labels.med;
+  slot.label_short = labels.shrt;
+  slot.label_line1 = labels.line1;
+  slot.label_line2 = labels.line2;
+}
+
+static const AmpUiSlot* find_template_slot(const AmpUiSlot* tpl, const char* prop)
+{
+  for (size_t i = 0; i < kUiSlotsPerAmp; ++i)
+  {
+    if (tpl[i].prop_name && std::strcmp(tpl[i].prop_name, prop) == 0)
+      return &tpl[i];
+  }
+  return nullptr;
+}
+
+static void ensure_custom_ui_descs_initialized(const AmpUiSlot* stock_base)
+{
+  if (g_ui_desc_ready.load(std::memory_order_acquire))
+    return;
+
+  pthread_mutex_lock(&g_ui_desc_mu);
+  if (!g_ui_desc_ready.load(std::memory_order_relaxed) && stock_base)
+  {
+    const AmpUiSlot* tpl = stock_base + (static_cast<size_t>(kUiTemplateId) * kUiSlotsPerAmp);
+    const AmpUiSlot* s_gain_b = find_template_slot(tpl, "GainB");
+    const AmpUiSlot* s_bass = find_template_slot(tpl, "Bass");
+    const AmpUiSlot* s_mid = find_template_slot(tpl, "Mid");
+    const AmpUiSlot* s_treble = find_template_slot(tpl, "Treble");
+    const AmpUiSlot* s_master = find_template_slot(tpl, "Master");
+    const AmpUiSlot* s_gain_a = find_template_slot(tpl, "GainA");
+    const AmpUiSlot* s_pres = find_template_slot(tpl, "Presence");
+    const AmpUiSlot* s_bright = find_template_slot(tpl, "Bright");
+    const AmpUiSlot* s_type = find_template_slot(tpl, "Type");
+
+    for (uint32_t idx = 0; idx < kUiCustomCount; ++idx)
+    {
+      AmpUiSlot* dst = g_custom_ui_descs[idx];
+      const CustomUiProfile& prof = kCustomUiProfiles[idx];
+
+      // Start as an exact copy of template 0x0f, then apply Page 1/2 ergonomic order
+      // and custom labels when all expected property slots are present.
+      for (size_t s = 0; s < kUiSlotsPerAmp; ++s)
+        dst[s] = tpl[s];
+
+      if (s_gain_b && s_bass && s_mid && s_treble && s_master && s_gain_a && s_pres && s_bright && s_type)
+      {
+        dst[0] = *s_gain_b;
+        apply_ui_labels(dst[0], prof.gain);
+        dst[1] = *s_bass;
+        dst[2] = *s_mid;
+        dst[3] = *s_treble;
+        dst[4] = *s_master;
+        apply_ui_labels(dst[4], prof.master);
+        dst[5] = *s_gain_a;
+        apply_ui_labels(dst[5], prof.level);
+        dst[6] = *s_pres;
+        dst[7] = *s_bright;
+        apply_ui_labels(dst[7], prof.toggle);
+        dst[8] = *s_type;
+      }
+    }
+    g_ui_desc_ready.store(true, std::memory_order_release);
+  }
+  pthread_mutex_unlock(&g_ui_desc_mu);
+}
+
+} // namespace
+
+extern "C" const void* nam_resolve_amp_ui_desc(uint32_t ui_id)
+{
+  const AmpUiSlot* stock_base = stock_ui_desc_base();
+  if (!stock_base)
+    return nullptr;
+
+  if (ui_id < kUiStockCount)
+    return stock_base + (static_cast<size_t>(ui_id) * kUiSlotsPerAmp);
+
+  const uint32_t custom_idx = ui_id - kUiCustomBaseId;
+  if (custom_idx < kUiCustomCount)
+  {
+    ensure_custom_ui_descs_initialized(stock_base);
+    return g_custom_ui_descs[custom_idx];
+  }
+
+  return stock_base + (static_cast<size_t>(kUiTemplateId) * kUiSlotsPerAmp);
+}
+
+extern "C" const char* nam_resolve_amp_ui_tag(uint32_t ui_id)
+{
+  const char* const* tag_base = stock_ui_tag_base();
+  if (ui_id < kUiStockCount)
+    return tag_base ? tag_base[ui_id] : "";
+
+  const uint32_t custom_idx = ui_id - kUiCustomBaseId;
+  if (custom_idx < kUiCustomCount)
+    return kCustomUiProfiles[custom_idx].tag;
+
+  return tag_base ? tag_base[kUiTemplateId] : "";
+}
+
+#if !defined(__arm__)
+extern "C" void nam_set_ui_stock_tables_for_test(const void* desc_base, const char* const* tag_base)
+{
+  pthread_mutex_lock(&g_ui_desc_mu);
+  g_test_stock_desc_base = reinterpret_cast<const AmpUiSlot*>(desc_base);
+  g_test_stock_tag_base = tag_base;
+  g_ui_desc_ready.store(false, std::memory_order_relaxed);
+  pthread_mutex_unlock(&g_ui_desc_mu);
+}
+#endif
+

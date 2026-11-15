@@ -87,6 +87,7 @@ static bool sb_append_str(StrBuf* sb, const char* s)
 
 bool nam_build_launcher_script(const char* stock_script_text, const char* hook_slot_addr_hex,
                                 const char* hook_slot_v2_addr_hex, const char* hook_slot_amp_addr_hex,
+                                const char* hook_slot_ui_desc_addr_hex, const char* hook_slot_ui_tag_addr_hex,
                                 char** out, char* err, size_t err_size)
 {
   *out = NULL;
@@ -172,6 +173,16 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
   {
     ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_AMP_ADDR=");
     ok = ok && sb_append_str(&final, hook_slot_amp_addr_hex);
+  }
+  if (hook_slot_ui_desc_addr_hex)
+  {
+    ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_UI_DESC_ADDR=");
+    ok = ok && sb_append_str(&final, hook_slot_ui_desc_addr_hex);
+  }
+  if (hook_slot_ui_tag_addr_hex)
+  {
+    ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_UI_TAG_ADDR=");
+    ok = ok && sb_append_str(&final, hook_slot_ui_tag_addr_hex);
   }
   ok = ok && sb_append_str(&final, " /usr/Evil/Evil");
   ok = ok && sb_append_str(&final, hit + strlen(OLD_EXEC));

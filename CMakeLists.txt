@@ -27,6 +27,7 @@ set(NAM_BLOBS_GENERATED_SOURCES
   ${NAM_BLOBS_GENERATED_DIR}/blob_nam_hook.c
   ${NAM_BLOBS_GENERATED_DIR}/blob_nam_preload.c
   ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_gonk.c
+  ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_ui.c
 )
 add_custom_command(
   OUTPUT ${NAM_BLOBS_GENERATED_DIR}/blob_nam_hook.c
@@ -50,6 +51,14 @@ add_custom_command(
           ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_gonk.c g_nam_trampoline_gonk_bin
   DEPENDS bin2c ${CMAKE_SOURCE_DIR}/blobs/trampoline_gonk.bin
   COMMENT "Embedding trampoline_gonk.bin as a C byte array"
+  VERBATIM
+)
+add_custom_command(
+  OUTPUT ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_ui.c
+  COMMAND $<TARGET_FILE:bin2c> ${CMAKE_SOURCE_DIR}/blobs/trampoline_ui.bin
+          ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_ui.c g_nam_trampoline_ui_bin
+  DEPENDS bin2c ${CMAKE_SOURCE_DIR}/blobs/trampoline_ui.bin
+  COMMENT "Embedding trampoline_ui.bin as a C byte array"
   VERBATIM
 )
 
@@ -209,6 +218,7 @@ file(GLOB NAM_HOOK_SOURCES
   ${CMAKE_SOURCE_DIR}/patch/nam_hook.cpp
   ${CMAKE_SOURCE_DIR}/patch/nam_preload.cpp
   ${CMAKE_SOURCE_DIR}/patch/trampoline_gonk.S
+  ${CMAKE_SOURCE_DIR}/patch/trampoline_ui.S
 )
 file(GLOB_RECURSE NAM_CORE_SOURCES
   ${CMAKE_SOURCE_DIR}/nam_core/NAM/*.cpp
@@ -218,6 +228,7 @@ set(NAM_BLOBS
   ${CMAKE_SOURCE_DIR}/blobs/libnam_hook.so
   ${CMAKE_SOURCE_DIR}/blobs/libnam_preload.so
   ${CMAKE_SOURCE_DIR}/blobs/trampoline_gonk.bin
+  ${CMAKE_SOURCE_DIR}/blobs/trampoline_ui.bin
 )
 add_custom_command(
   OUTPUT ${NAM_BLOBS}

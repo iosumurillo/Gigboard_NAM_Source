@@ -22,6 +22,7 @@
  * exactly once (refuse-on-mismatch, same as the Python original). */
 bool nam_build_launcher_script(const char* stock_script_text, const char* hook_slot_addr_hex,
                                 const char* hook_slot_v2_addr_hex, const char* hook_slot_amp_addr_hex,
+                                const char* hook_slot_ui_desc_addr_hex, const char* hook_slot_ui_tag_addr_hex,
                                 char** out, char* err, size_t err_size);
 
 #endif

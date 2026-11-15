@@ -14,4 +14,7 @@ extern const unsigned long g_nam_preload_so_len;
 extern const unsigned char g_nam_trampoline_gonk_bin[];
 extern const unsigned long g_nam_trampoline_gonk_bin_len;
 
+extern const unsigned char g_nam_trampoline_ui_bin[];
+extern const unsigned long g_nam_trampoline_ui_bin_len;
+
 #endif

@@ -34,4 +34,19 @@ typedef struct
 bool nam_elf_patch_gonkulator(uint8_t* data, size_t data_len, const uint8_t tramp[32], uint32_t engine_vtable,
                                uint32_t orig_fn, uint32_t slot_idx, ElfPatchResult* result, char* err, size_t err_size);
 
+typedef struct
+{
+  uint32_t ui_desc_slot_addr; /* pass as NAM_HOOK_SLOT_UI_DESC_ADDR */
+  uint32_t ui_tag_slot_addr;  /* pass as NAM_HOOK_SLOT_UI_TAG_ADDR */
+  uint32_t stub_vaddr;
+} AmpUiPatchResult;
+
+/* Injects the custom UI descriptor/tag resolver stub into Evil's R+E code
+ * cave, allocates two 4-byte BSS slots in the R+W segment, and rewires the
+ * four verified Amp1/Amp2 UI descriptor and tag lookup sites (0x3ece34,
+ * 0x3ed2f0, 0x3ece98, 0x3ed354). Refuses cleanly without mutating `data` if
+ * any call site holds unexpected instructions or the cave is too small. */
+bool nam_elf_patch_amp_ui(uint8_t* data, size_t data_len, const uint8_t* stub_bin, size_t stub_len,
+                          AmpUiPatchResult* result, char* err, size_t err_size);
+
 #endif

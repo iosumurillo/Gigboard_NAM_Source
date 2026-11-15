@@ -223,7 +223,9 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
   }
 
   ElfPatchResult elf_result_amp;
+  AmpUiPatchResult amp_ui_result = {0};
   bool has_amp_hijack = false;
+  bool has_amp_ui_patch = false;
   if (target->amp_engine_vtable_vaddr != 0 && target->amp_orig_process_fn != 0)
   {
     if (!nam_elf_patch_gonkulator(evil_data, evil_len, tramp, target->amp_engine_vtable_vaddr,
@@ -234,6 +236,14 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
     has_amp_hijack = true;
     report(progress, progress_user_data, "OK  ELF hijack patched (Amp LEAD 800 Bright): trampoline @ 0x%x, hook_slot @ 0x%x",
            elf_result_amp.trampoline_vaddr, elf_result_amp.hook_slot_addr);
+
+    if (!nam_elf_patch_amp_ui(evil_data, evil_len, g_nam_trampoline_ui_bin, (size_t)g_nam_trampoline_ui_bin_len,
+                              &amp_ui_result, err, err_size))
+      goto cleanup;
+    has_amp_ui_patch = true;
+    report(progress, progress_user_data,
+           "OK  ELF custom UI resolver patched: stub @ 0x%x, ui_desc_slot @ 0x%x, ui_tag_slot @ 0x%x",
+           amp_ui_result.stub_vaddr, amp_ui_result.ui_desc_slot_addr, amp_ui_result.ui_tag_slot_addr);
   }
 
   if (target->qml_rename_count > 0)
@@ -504,9 +514,17 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
   char hook_slot_amp_hex[32];
   if (has_amp_hijack)
     snprintf(hook_slot_amp_hex, sizeof(hook_slot_amp_hex), "0x%x", elf_result_amp.hook_slot_addr);
+  char hook_slot_ui_desc_hex[32];
+  char hook_slot_ui_tag_hex[32];
+  if (has_amp_ui_patch)
+  {
+    snprintf(hook_slot_ui_desc_hex, sizeof(hook_slot_ui_desc_hex), "0x%x", amp_ui_result.ui_desc_slot_addr);
+    snprintf(hook_slot_ui_tag_hex, sizeof(hook_slot_ui_tag_hex), "0x%x", amp_ui_result.ui_tag_slot_addr);
+  }
   if (!nam_build_launcher_script(script_data, hook_slot_hex, has_v2_hijack ? hook_slot_v2_hex : NULL,
-                                  has_amp_hijack ? hook_slot_amp_hex : NULL, &new_script,
-                                  err, err_size))
+                                  has_amp_hijack ? hook_slot_amp_hex : NULL,
+                                  has_amp_ui_patch ? hook_slot_ui_desc_hex : NULL,
+                                  has_amp_ui_patch ? hook_slot_ui_tag_hex : NULL, &new_script, err, err_size))
     goto cleanup;
   free(script_data);
   script_data = NULL;

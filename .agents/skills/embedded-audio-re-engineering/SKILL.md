@@ -1,0 +1,126 @@
+---
+name: embedded-audio-re-engineering
+description: Protocolo avanzado de ingeniería inversa, hijacking de audio DSP (NAM, biquads, trampolines ELF, vtables), telemetría de memoria en tiempo real, manipulación de recursos Qt/QML/RCC con padding exacto y empaquetado seguro de firmware embebido (FIT, ext4, SFX).
+---
+
+# Embedded Audio & Firmware Reverse Engineering Protocol
+
+Esta skill proporciona la metodología, algoritmos y técnicas para reverse engineering, inyección de DSP en tiempo real (Neural Amp Modeler, filtros biquad), telemetría de punteros de memoria, manipulación de interfaces Qt/QML y empaquetado seguro de firmware en dispositivos de audio embebidos basados en Linux y arquitecturas ARM.
+
+---
+
+## 1. Arquitectura de Inyección y Secuestro Binario (ELF Hijack)
+
+### A. Secuestro de VTable en Motores de Audio
+1. **Localización de la VTable:**
+   - Desensamblar el binario objetivo (`objdump -d`, IDA, Ghidra).
+   - Identificar las clases derivadas del procesador de audio (ej. `AmpCab::process`, `StompBox::process`).
+   - Ubicar el offset del método de procesado en la tabla virtual (típicamente slot 7 u 8).
+2. **Trampolín Hook (32 bytes ARM):**
+   - Escribir un trampolín de código máquina en una sección con permisos de ejecución (`.text` o relleno de ceros al final de segmento).
+   - El trampolín debe leer la dirección de la función hook desde un `hook_slot` en memoria (`.data`/`.bss`), preservar los argumentos de registro (`r0` a `r3`) y saltar mediante `bx` o `ldr pc`.
+   - Modificar la entrada en la VTable objetivo para que apunte a la dirección virtual (`vaddr`) del trampolín.
+3. **Puntos de Enlace Dinámicos (`LD_PRELOAD`):**
+   - El hook se compila como biblioteca compartida (`.so`) inyectada mediante `/etc/ld.so.preload` o scripts de arranque.
+   - En su constructor (`__attribute__((constructor))`), el módulo inyectado escribe la dirección de su función `my_process()` en el `hook_slot`.
+
+---
+
+## 2. Telemetría de Memoria y Mapeo de Parámetros (`this_`)
+
+Para mapear parámetros de UI a estructuras internas de C++ sin código fuente:
+
+1. **Dumping de Memoria en Vivo:**
+   - Dentro del hook interceptor de `process(void* this_, float** in, float** out, int frames)`, volcar periódicamente o bajo demanda un rango de memoria alrededor del puntero de instancia `this_`:
+     ```cpp
+     // Rango de inspección en bytes (ej. +0x0250 a +0x0300 y +0x94e0 a +0x95d0)
+     uint32_t val = *(uint32_t*)((uint8_t*)this_ + offset);
+     float fval = *(float*)((uint8_t*)this_ + offset);
+     ```
+2. **Procedimiento de Calibración:**
+   - Mover un único potenciómetro o switch en la pantalla táctil / hardware.
+   - Comparar el dump de memoria antes y después.
+   - Identificar:
+     - El offset exacto en bytes respecto a `this_`.
+     - El tipo de dato (`float` normalizado 0.0..1.0, entero, booleano de 1 byte).
+     - El estado del switch de Bypass (`0` = activo, `!= 0` = bypass).
+
+---
+
+## 3. Procesado DSP en Tiempo Real y Cero Latencia
+
+### A. Inferencia Neuronal (NAM - Neural Amp Modeler)
+- **Optimización NEON:** Compilar los bucles de convolución y activación con flags vectoriales: `-mcpu=cortex-a9 -mfpu=neon-vfpv4 -mfloat-abi=hard -O3 -ffast-math`.
+- **Transición Silenciosa (Duck & Switch):**
+  - Nunca cambiar de puntero de red neuronal en caliente de forma discontinua.
+  - Aplicar una rampa de fundido cruzado matemática de coseno elevado (*raised-cosine*) de 50 a 100 ms:
+    $$g_{\text{fadeout}}(t) = 0.5 \cdot (1 + \cos(\pi t / T)), \quad g_{\text{fadein}}(t) = 1 - g_{\text{fadeout}}(t)$$
+  - Elimina clics, zumbidos y picos DC durante la selección de presets.
+
+### B. Ecualización Activa y Filtros Biquad (Audio EQ Cookbook)
+- **Filtro Paso Altos (HPF / Tight Cut):**
+  - Frecuencia recomendada para recorte de subgraves antes de saturación: **150 Hz** ($Q = 0.707$).
+  - Elimina retumbes y lodo en afinaciones graves sin alterar el cuerpo.
+- **Ecualizador Activo Post-Inferencia:**
+  - **Bass:** Low-Shelf a 100 Hz ($\pm 12\text{ dB}$).
+  - **Mid:** Peaking Bell a 750 Hz, $Q = 1.0$ ($\pm 12\text{ dB}$).
+  - **Treble:** High-Shelf a 3500 Hz ($\pm 12\text{ dB}$).
+  - **Presence:** High-Shelf a 6000 Hz ($\pm 10\text{ dB}$).
+- **Bypass Automático por Cero Ganancia:**
+  - Si $|\text{gain\_db}| < 0.05\text{ dB}$ (potenciómetro en 50%), omitir el cálculo matemático del biquad para ahorrar CPU y mantener la fase absolutamente plana.
+
+### C. Bypass / Dry Passthrough
+- Al detectar la bandera de bypass (`is_bypassed != 0`), copiar inmediatamente `memcpy(out[ch], in[ch], frames * sizeof(float))` evitando cualquier consumo de CPU en inferencia.
+
+---
+
+## 4. Manipulación de Recursos Qt / QML / RCC
+
+### A. Inyección de Imágenes con Padding Exacto (PNG `paDd`)
+Para reemplazar imágenes PNG en binarios compilados sin alterar el árbol de offsets de Qt RCC:
+1. Redimensionar la imagen a las dimensiones esperadas por la interfaz (ej. 286x442 para pedales, 290x119 para amplificadores).
+2. Cuantizar la paleta a 8 bits (o RGB) para que el tamaño comprimido sea menor que el original (`len(new_png) <= len(orig_png) - 12`).
+3. Insertar un chunk ancillary personalizado `paDd` antes del chunk `IEND`:
+   ```python
+   iend_pos = png.rfind(b'IEND') - 4
+   payload = b'\x00' * (target_len - len(png) - 12)
+   crc = zlib.crc32(b'paDd' + payload) & 0xffffffff
+   padded_png = png[:iend_pos] + struct.pack('>I', len(payload)) + b'paDd' + payload + struct.pack('>I', crc) + png[iend_pos:]
+   assert len(padded_png) == target_len
+   ```
+4. El decodificador estándar de PNG/Qt ignora los chunks `paDd` (de tipo ancillary) y descomprime la imagen sin fallos de checksum.
+
+### B. Descompresión y Re-compresión Exacta de QML
+1. Extraer el bloque comprimido con zlib (`0x78 0x9c`).
+2. Descomprimir e introducir los cambios de bindings o rutas.
+3. Para mantener el tamaño comprimido exacto al byte original:
+   - Añadir un comentario de relleno `/* [caracteres_aleatorios] */`.
+   - Iterar con semillas pseudoaleatorias hasta que `zlib.compress(cand, 9)` devuelva exactamente el número objetivo de bytes comprimidos (`target_comp`).
+4. Invalidar el bytecode precompilado de Qt Quick Compiler (QV4) alterando la firma mágica (`qv4cdata` $\to$ `qv4xdata`) o el nombre del archivo registrado (`/ActiveStomp` $\to$ `/XctiveStomp`), forzando a Qt a recompilar el archivo QML modificado desde el árbol RCC en tiempo de arranque.
+
+### C. Mapeo de Nombres en QML para Evitar Errores de Recurso
+- Si se renombra un modelo en la tabla de cadenas de la base de datos o binario (ej. `"82 LEAD 800 Bright"` $\to$ `"82 LEAD 800 (NAM) "`), QML puede buscar la imagen con el nombre nuevo (`"82 LEAD 800 (NAM) .png"`).
+- Para evitar que la carga falle (`Image.Error`), aplicar un reemplazo en caliente en la propiedad `source` del elemento `Image` en QML:
+  ```qml
+  source: "../../Pages/ModuleEditors/img/Amp/" + signalChainModule.subTypeAmpFinal.replace(" (NAM) ", " Bright") + ".png"
+  ```
+
+---
+
+## 5. Empaquetado Seguro de Firmware
+
+### A. Verificación y Modificación de Imágenes FIT / ext4
+1. Extraer la partición raíz ext4 comprimida con XZ (`rootfs.xz`).
+2. Modificar binarios y scripts en el sistema ext4 manteniendo la integridad de inodos y permisos (`chmod 755`).
+3. Re-comprimir con `xz -9e --check=crc32` asegurando coherencia con los parámetros del bootloader U-Boot.
+4. Generar el nuevo contenedor FIT (`mkimage -f update.its Update.img`).
+
+### B. Stripping de Firma Authenticode en Ejecutables SFX de Windows
+1. Los instaladores basados en 7-Zip SFX verifican el final del archivo contra la tabla de certificados de Windows Authenticode.
+2. Al sustituir el archivo `Update.img` interno, el nuevo payload 7z cambia de tamaño y hash.
+3. Para evitar que el ejecutable falle al descomprimirse en Windows:
+   - Localizar el `IMAGE_DATA_DIRECTORY[IMAGE_DIRECTORY_ENTRY_SECURITY]` en el encabezado PE Optional Header (offset `opt_header + 96` en PE32 o `opt_header + 128` en PE32+).
+   - Sobrescribir con 8 ceros `0x00` tanto el RVA como el tamaño de la tabla de certificados.
+   - Reensamblar el archivo ejecutable concatenando el prefijo SFX modificado con el nuevo archivo `.7z` generado en orden estricto de ficheros.
+   - Validar con `7z t <executable.exe>` para confirmar que la extracción devuelve `Everything is Ok`.
+
