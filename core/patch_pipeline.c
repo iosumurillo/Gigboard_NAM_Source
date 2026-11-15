@@ -7,6 +7,7 @@
 #include "user_art_patch.h"
 #include "mesa_tc_png_patch.h"
 #include "user_amps_png_patch.h"
+#include "user_pedals_png_patch.h"
 #include "triple_crown_patch.h"
 #include "dev_ui_cpu_patch.h"
 #include "elf_patch.h"
@@ -347,6 +348,19 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
     if (patched_anxiety_png_count == 0)
     {
       report(progress, progress_user_data, "    (Anxiety OD PNG needle not found, skipped)");
+    }
+
+    /* Replace rack-banner pedal PNGs (512x57 / 547x195) with 286x442 pedal artwork */
+    for (size_t i = 0; i < USER_PEDAL_PNG_COUNT; ++i)
+    {
+      const UserPedalPngPatch* p = &USER_PEDAL_PNG_PATCHES[i];
+      if (p->offset + p->len <= evil_len &&
+          memcmp(evil_data + p->offset, p->needle, USER_PEDAL_NEEDLE_LEN) == 0)
+      {
+        memcpy(evil_data + p->offset, p->data, p->len);
+        report(progress, progress_user_data,
+               "OK  %s pedal artwork PNG replaced @ 0x%x", p->name, p->offset);
+      }
     }
 
     /* Replace 82 LEAD 800 Bright Amp PNGs with custom artwork */
