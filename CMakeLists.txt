@@ -28,6 +28,7 @@ set(NAM_BLOBS_GENERATED_SOURCES
   ${NAM_BLOBS_GENERATED_DIR}/blob_nam_preload.c
   ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_gonk.c
   ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_ui.c
+  ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_wake.c
 )
 add_custom_command(
   OUTPUT ${NAM_BLOBS_GENERATED_DIR}/blob_nam_hook.c
@@ -59,6 +60,14 @@ add_custom_command(
           ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_ui.c g_nam_trampoline_ui_bin
   DEPENDS bin2c ${CMAKE_SOURCE_DIR}/blobs/trampoline_ui.bin
   COMMENT "Embedding trampoline_ui.bin as a C byte array"
+  VERBATIM
+)
+add_custom_command(
+  OUTPUT ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_wake.c
+  COMMAND $<TARGET_FILE:bin2c> ${CMAKE_SOURCE_DIR}/blobs/trampoline_wake.bin
+          ${NAM_BLOBS_GENERATED_DIR}/blob_trampoline_wake.c g_nam_trampoline_wake_bin
+  DEPENDS bin2c ${CMAKE_SOURCE_DIR}/blobs/trampoline_wake.bin
+  COMMENT "Embedding trampoline_wake.bin as a C byte array"
   VERBATIM
 )
 
@@ -217,8 +226,10 @@ target_link_libraries(nam_gui_core PUBLIC ${E2FSPROGS_LIBRARIES})
 file(GLOB NAM_HOOK_SOURCES
   ${CMAKE_SOURCE_DIR}/patch/nam_hook.cpp
   ${CMAKE_SOURCE_DIR}/patch/nam_preload.cpp
+  ${CMAKE_SOURCE_DIR}/patch/*.h
   ${CMAKE_SOURCE_DIR}/patch/trampoline_gonk.S
   ${CMAKE_SOURCE_DIR}/patch/trampoline_ui.S
+  ${CMAKE_SOURCE_DIR}/patch/trampoline_wake.S
 )
 file(GLOB_RECURSE NAM_CORE_SOURCES
   ${CMAKE_SOURCE_DIR}/nam_core/NAM/*.cpp
@@ -229,6 +240,7 @@ set(NAM_BLOBS
   ${CMAKE_SOURCE_DIR}/blobs/libnam_preload.so
   ${CMAKE_SOURCE_DIR}/blobs/trampoline_gonk.bin
   ${CMAKE_SOURCE_DIR}/blobs/trampoline_ui.bin
+  ${CMAKE_SOURCE_DIR}/blobs/trampoline_wake.bin
 )
 add_custom_command(
   OUTPUT ${NAM_BLOBS}
@@ -243,6 +255,7 @@ add_custom_target(nam_gui_blobs ALL DEPENDS ${NAM_BLOBS})
 # core/ CLI (milestone 1 -- no GUI yet). POSIX-only for now (mkdtemp) --
 # Windows support is a later packaging milestone.
 add_executable(gui-core-cli tools/gui_core_cli.c)
+set_target_properties(gui-core-cli PROPERTIES OUTPUT_NAME gui-core-cli-wake-chorus)
 target_link_libraries(gui-core-cli PRIVATE nam_gui_core)
 add_dependencies(gui-core-cli nam_gui_blobs)
 
@@ -277,6 +290,7 @@ if(SDL2_INCLUDE_DIRS AND SDL2_LIBRARIES)
     list(APPEND GUI_APP_SOURCES app/win_repack.c)
   endif()
   add_executable(headrush-nam-gui ${GUI_APP_SOURCES})
+  set_target_properties(headrush-nam-gui PROPERTIES OUTPUT_NAME headrush-nam-gui-wake-chorus)
   target_include_directories(headrush-nam-gui PRIVATE ${SDL2_INCLUDE_DIRS} third_party/nuklear)
   target_link_libraries(headrush-nam-gui PRIVATE nam_gui_core ${SDL2_LIBRARIES})
   add_dependencies(headrush-nam-gui nam_gui_blobs)

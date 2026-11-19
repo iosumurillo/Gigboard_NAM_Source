@@ -87,7 +87,10 @@ static bool sb_append_str(StrBuf* sb, const char* s)
 
 bool nam_build_launcher_script(const char* stock_script_text, const char* hook_slot_addr_hex,
                                 const char* hook_slot_v2_addr_hex, const char* hook_slot_amp_addr_hex,
+                                const char* hook_slot_cab_addr_hex, const char* hook_slot_ir_addr_hex,
                                 const char* hook_slot_ui_desc_addr_hex, const char* hook_slot_ui_tag_addr_hex,
+                                const char* hook_slot_wake_chorus_addr_hex,
+                                const char* hook_slot_wake_ui_desc_addr_hex,
                                 char** out, char* err, size_t err_size)
 {
   *out = NULL;
@@ -164,25 +167,28 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
   ok = ok && sb_append(&final, script.data, (size_t)(hit - script.data));
   ok = ok && sb_append_str(&final, "systemd-inhibit --what=handle-power-key env LD_PRELOAD=/usr/Evil/libnam_preload.so NAM_HOOK_SLOT_GONK_ADDR=");
   ok = ok && sb_append_str(&final, hook_slot_addr_hex);
-  if (hook_slot_v2_addr_hex)
+  const struct {
+    const char* name;
+    const char* hex;
+  } optional_slots[] = {
+      {"NAM_HOOK_SLOT_GONK_V2_ADDR", hook_slot_v2_addr_hex},
+      {"NAM_HOOK_SLOT_AMP_ADDR", hook_slot_amp_addr_hex},
+      {"NAM_HOOK_SLOT_CAB_ADDR", hook_slot_cab_addr_hex},
+      {"NAM_HOOK_SLOT_IR_ADDR", hook_slot_ir_addr_hex},
+      {"NAM_HOOK_SLOT_UI_DESC_ADDR", hook_slot_ui_desc_addr_hex},
+      {"NAM_HOOK_SLOT_UI_TAG_ADDR", hook_slot_ui_tag_addr_hex},
+      {"NAM_HOOK_SLOT_WAKE_CHORUS_ADDR", hook_slot_wake_chorus_addr_hex},
+      {"NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR", hook_slot_wake_ui_desc_addr_hex},
+  };
+  for (size_t i = 0; i < sizeof(optional_slots) / sizeof(optional_slots[0]); ++i)
   {
-    ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_GONK_V2_ADDR=");
-    ok = ok && sb_append_str(&final, hook_slot_v2_addr_hex);
-  }
-  if (hook_slot_amp_addr_hex)
-  {
-    ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_AMP_ADDR=");
-    ok = ok && sb_append_str(&final, hook_slot_amp_addr_hex);
-  }
-  if (hook_slot_ui_desc_addr_hex)
-  {
-    ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_UI_DESC_ADDR=");
-    ok = ok && sb_append_str(&final, hook_slot_ui_desc_addr_hex);
-  }
-  if (hook_slot_ui_tag_addr_hex)
-  {
-    ok = ok && sb_append_str(&final, " NAM_HOOK_SLOT_UI_TAG_ADDR=");
-    ok = ok && sb_append_str(&final, hook_slot_ui_tag_addr_hex);
+    if (optional_slots[i].hex)
+    {
+      ok = ok && sb_append_str(&final, " ");
+      ok = ok && sb_append_str(&final, optional_slots[i].name);
+      ok = ok && sb_append_str(&final, "=");
+      ok = ok && sb_append_str(&final, optional_slots[i].hex);
+    }
   }
   ok = ok && sb_append_str(&final, " /usr/Evil/Evil");
   ok = ok && sb_append_str(&final, hit + strlen(OLD_EXEC));

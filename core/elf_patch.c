@@ -368,3 +368,212 @@ bool nam_elf_patch_amp_ui(uint8_t* data, size_t data_len, const uint8_t* stub_bi
   result->stub_vaddr = alloc.cave_vaddr;
   return true;
 }
+
+typedef struct
+{
+  uint32_t va;
+  uint32_t veneer_off;
+  uint32_t words;
+  bool use_blx;
+  uint32_t expected[4];
+} WakeDetourSpec;
+
+typedef struct
+{
+  uint32_t va;
+  uint32_t expected;
+  uint32_t replacement;
+} WakeWordPatchSpec;
+
+static bool verify_and_read_wake_vtable(const uint8_t* data, size_t data_len, uint32_t vt_va, uint32_t total_words,
+                                        uint32_t slot_idx, uint32_t expected_slot, uint32_t* out_start_fo, char* err,
+                                        size_t err_size)
+{
+  if (vt_va < VADDR_BASE + 8u)
+  {
+    set_err(err, err_size, "REFUSING: Wake Chorus vtable VA 0x%x below ELF base", vt_va);
+    return false;
+  }
+  uint32_t start_fo = (vt_va - 8u) - VADDR_BASE;
+  uint64_t byte_len = (uint64_t)total_words * 4u;
+  if ((uint64_t)start_fo + byte_len > data_len)
+  {
+    set_err(err, err_size, "REFUSING: Wake Chorus vtable @ 0x%x out of bounds", vt_va);
+    return false;
+  }
+  uint32_t got = rd32(data, (size_t)start_fo + 8u + (size_t)slot_idx * 4u);
+  if (got != expected_slot)
+  {
+    set_err(err, err_size, "REFUSING: Wake Chorus vtable @ 0x%x slot[%u] holds 0x%08x, expected 0x%08x", vt_va,
+            slot_idx, got, expected_slot);
+    return false;
+  }
+  *out_start_fo = start_fo;
+  return true;
+}
+
+bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* stub_bin, size_t stub_len,
+                               WakeChorusPatchResult* result, char* err, size_t err_size)
+{
+  if (!data || !stub_bin || !result)
+  {
+    set_err(err, err_size, "null arg to nam_elf_patch_wake_chorus");
+    return false;
+  }
+  if (stub_len < 0x60u || (stub_len & 3u) != 0u || stub_len > 2048u)
+  {
+    set_err(err, err_size, "unexpected Wake Chorus stub length %zu (expected 96..2048, 4-byte aligned)", stub_len);
+    return false;
+  }
+  uint32_t str_rel = rd32(stub_bin, 0x5cu);
+  if (str_rel < 0x60u || str_rel >= (uint32_t)stub_len)
+  {
+    set_err(err, err_size, "REFUSING: Wake Chorus stub string offset 0x%x out of bounds (len=%zu)", str_rel, stub_len);
+    return false;
+  }
+
+  static const uint32_t kDspChorusVtVa = 0x017de434u;
+  static const uint32_t kDspChorusVtWords = 31u; /* [-2..+28] = 124 B */
+  static const uint32_t kDspChorusSlot19Fn = 0x00289de8u;
+  static const uint32_t kEngChorusVtVa = 0x017eba54u;
+  static const uint32_t kEngChorusVtWords = 28u; /* [-2..+24] + 1 pad word = 112 B */
+  static const uint32_t kEngChorusSlot8Fn = 0x002df3c0u;
+
+  uint32_t dsp_vt_fo = 0u;
+  uint32_t eng_vt_fo = 0u;
+  if (!verify_and_read_wake_vtable(data, data_len, kDspChorusVtVa, kDspChorusVtWords, 19u, kDspChorusSlot19Fn,
+                                   &dsp_vt_fo, err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kEngChorusVtVa, kEngChorusVtWords, 8u, kEngChorusSlot8Fn, &eng_vt_fo,
+                                   err, err_size))
+  {
+    return false;
+  }
+
+  static const WakeDetourSpec kDetours[] = {
+      {0x1e88acu, 0x08u, 3u, false, {0xe351005bu, 0x979ff101u, 0xea0006c1u, 0u}},
+      {0x5d8cc4u, 0x0cu, 3u, false, {0xe51f3254u, 0xe1560003u, 0x0a000042u, 0u}},
+      {0x5d8fb8u, 0x10u, 3u, true,  {0xe30f1488u, 0xe3401156u, 0xe28d00f8u, 0u}},
+      {0x05a048u, 0x14u, 3u, true,  {0xe28d2074u, 0xe28d0f56u, 0xeb0042fbu, 0u}},
+      {0x5bd9ecu, 0x18u, 3u, true,  {0xe1a00004u, 0xebfe8265u, 0xe59d0360u, 0u}},
+      {0x5c354cu, 0x1cu, 3u, true,  {0xe28d2e36u, 0xe58d5000u, 0xebfe60dcu, 0u}},
+      {0x5e8884u, 0x20u, 3u, false, {0xe28dd024u, 0xe1cd40d0u, 0xe1cd60d8u, 0u}},
+      {0x07a0dcu, 0x24u, 4u, true,  {0xe3052448u, 0xe340215cu, 0xe1a00007u, 0xe7921103u}},
+      {0x0a0cb4u, 0x28u, 3u, false, {0xe35300a6u, 0x9a000037u, 0xe3083610u, 0u}},
+      {0x3b44e0u, 0x2cu, 3u, false, {0xe28aa001u, 0xe35a00a7u, 0x0a00018bu, 0u}},
+      {0x3b4abcu, 0x30u, 3u, true,  {0xe3083fc8u, 0xe3403181u, 0xe793110au, 0u}},
+      {0x3ec9c4u, 0x34u, 4u, true,  {0xe30b3fa8u, 0xe3403181u, 0xe28d1f4eu, 0xe7932107u}},
+      {0x3ed6ecu, 0x34u, 4u, true,  {0xe30b3fa8u, 0xe3403181u, 0xe28d1f4eu, 0xe7932107u}},
+      {0x3eca0cu, 0x38u, 3u, true,  {0xe30b3d08u, 0xe3403181u, 0xe7931107u, 0u}},
+      {0x3ed734u, 0x38u, 3u, true,  {0xe30b3d08u, 0xe3403181u, 0xe7931107u, 0u}},
+      {0x3ee7e4u, 0x3cu, 4u, true,  {0xe30b3a68u, 0xe3403181u, 0xe59d0050u, 0xe7931102u}},
+      {0x3ef764u, 0x40u, 4u, true,  {0xe30b3a68u, 0xe3403181u, 0xe59d0060u, 0xe7931102u}},
+  };
+  static const WakeWordPatchSpec kBoundsPatches[] = {
+      {0x3ed6c8u, 0xe35200a2u, 0xe35200a3u},
+      {0x3ee718u, 0xe35300a2u, 0xe35300a3u},
+      {0x3ef698u, 0xe35300a2u, 0xe35300a3u},
+  };
+
+  for (size_t i = 0; i < sizeof(kDetours) / sizeof(kDetours[0]); ++i)
+  {
+    const WakeDetourSpec* s = &kDetours[i];
+    if (s->va < VADDR_BASE)
+    {
+      set_err(err, err_size, "REFUSING: Wake Chorus site @ 0x%x below ELF base", s->va);
+      return false;
+    }
+    uint32_t fo = s->va - VADDR_BASE;
+    if ((uint64_t)fo + (uint64_t)s->words * 4u > data_len)
+    {
+      set_err(err, err_size, "REFUSING: Wake Chorus site @ 0x%x out of bounds", s->va);
+      return false;
+    }
+    for (uint32_t w = 0; w < s->words; ++w)
+    {
+      uint32_t got = rd32(data, (size_t)fo + (size_t)w * 4u);
+      if (got != s->expected[w])
+      {
+        set_err(err, err_size, "REFUSING: Wake Chorus site @ 0x%x word %u holds 0x%08x, expected 0x%08x", s->va, w, got,
+                s->expected[w]);
+        return false;
+      }
+    }
+  }
+
+  for (size_t i = 0; i < sizeof(kBoundsPatches) / sizeof(kBoundsPatches[0]); ++i)
+  {
+    const WakeWordPatchSpec* b = &kBoundsPatches[i];
+    uint32_t fo = b->va - VADDR_BASE;
+    if ((uint64_t)fo + 4u > data_len)
+    {
+      set_err(err, err_size, "REFUSING: Wake Chorus bounds @ 0x%x out of bounds", b->va);
+      return false;
+    }
+    uint32_t got = rd32(data, fo);
+    if (got != b->expected)
+    {
+      set_err(err, err_size, "REFUSING: Wake Chorus bounds @ 0x%x holds 0x%08x, expected 0x%08x", b->va, got,
+              b->expected);
+      return false;
+    }
+  }
+
+  uint32_t dsp_vt_bytes = kDspChorusVtWords * 4u;
+  uint32_t eng_vt_bytes = kEngChorusVtWords * 4u;
+  uint32_t total_cave_bytes = (uint32_t)stub_len + dsp_vt_bytes + eng_vt_bytes;
+  ElfCaveAlloc alloc;
+  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 8u, &alloc, err, err_size))
+    return false;
+
+  uint32_t proc_slot = alloc.bss_vaddr;
+  uint32_t ui_slot = alloc.bss_vaddr + 4u;
+
+  uint32_t dsp_vt_off = alloc.cave_off + (uint32_t)stub_len;
+  uint32_t eng_vt_off = dsp_vt_off + dsp_vt_bytes;
+  uint32_t dsp_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + 8u;
+  uint32_t eng_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + dsp_vt_bytes + 8u;
+
+  memcpy(data + alloc.cave_off, stub_bin, stub_len);
+  memcpy(data + dsp_vt_off, data + dsp_vt_fo, dsp_vt_bytes);
+  memcpy(data + eng_vt_off, data + eng_vt_fo, eng_vt_bytes);
+
+  /* Redirect cloned vtable slots [19] (Engine factory) and [8] (process). */
+  wr32(data, (size_t)dsp_vt_off + 8u + 19u * 4u, alloc.cave_vaddr + 0x04u);
+  wr32(data, (size_t)eng_vt_off + 8u + 8u * 4u, alloc.cave_vaddr + 0x00u);
+
+  /* Populate stub header words (+0x44..+0x5c). */
+  wr32(data, (size_t)alloc.cave_off + 0x44u, proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x48u, ui_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x4cu, dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x50u, eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x5cu, alloc.cave_vaddr + str_rel);
+
+  static const uint32_t kBxIp = 0xe12fff1cu;
+  static const uint32_t kBlxIp = 0xe12fff3cu;
+  static const uint32_t kArmNop = 0xe1a00000u;
+
+  for (size_t i = 0; i < sizeof(kDetours) / sizeof(kDetours[0]); ++i)
+  {
+    const WakeDetourSpec* s = &kDetours[i];
+    uint32_t target = alloc.cave_vaddr + s->veneer_off;
+    uint32_t fo = s->va - VADDR_BASE;
+    wr32(data, (size_t)fo + 0u, encode_movw_ip(target));
+    wr32(data, (size_t)fo + 4u, encode_movt_ip(target));
+    wr32(data, (size_t)fo + 8u, s->use_blx ? kBlxIp : kBxIp);
+    if (s->words == 4u)
+      wr32(data, (size_t)fo + 12u, kArmNop);
+  }
+
+  for (size_t i = 0; i < sizeof(kBoundsPatches) / sizeof(kBoundsPatches[0]); ++i)
+  {
+    const WakeWordPatchSpec* b = &kBoundsPatches[i];
+    wr32(data, (size_t)(b->va - VADDR_BASE), b->replacement);
+  }
+
+  result->process_slot_addr = proc_slot;
+  result->ui_desc_slot_addr = ui_slot;
+  result->stub_vaddr = alloc.cave_vaddr;
+  result->dspmodule_vtable_vaddr = dsp_vt_ptr_va;
+  result->engine_vtable_vaddr = eng_vt_ptr_va;
+  return true;
+}

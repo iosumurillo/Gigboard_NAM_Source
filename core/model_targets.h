@@ -11,6 +11,7 @@
 #ifndef NAM_GUI_MODEL_TARGETS_H
 #define NAM_GUI_MODEL_TARGETS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define NAM_MAX_QML_RENAMES 16
@@ -44,6 +45,17 @@ typedef struct
   uint32_t amp_engine_vtable_vaddr;
   uint32_t amp_orig_process_fn;
   uint32_t amp_process_slot;
+
+  /* Stock Cab & IRLoader post-processing hooks (0 = disabled for this model) */
+  uint32_t cab_engine_vtable_vaddr;
+  uint32_t cab_orig_process_fn;
+  uint32_t cab_process_slot;
+  uint32_t ir_engine_vtable_vaddr;
+  uint32_t ir_orig_process_fn;
+  uint32_t ir_process_slot;
+
+  /* Additive Wake Chorus FX (FX_ID 168, ModFac 92 -- Gigboard 2.7 verified) */
+  bool enable_wake_chorus;
 
   int qml_rename_count; /* 0 = no QML relabel for this model */
   QmlRename qml_renames[NAM_MAX_QML_RENAMES];

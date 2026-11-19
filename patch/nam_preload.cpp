@@ -182,8 +182,12 @@ __attribute__((constructor)) static void install_nam_hooks()
   // a V2 hook_slot, so this env var is simply unset.
   install_one_hook(lib, "nam_process_gonk", "NAM_HOOK_SLOT_GONK_V2_ADDR");
   install_one_hook(lib, "nam_process_amp", "NAM_HOOK_SLOT_AMP_ADDR");
+  install_one_hook(lib, "nam_process_cab", "NAM_HOOK_SLOT_CAB_ADDR");
+  install_one_hook(lib, "nam_process_ir", "NAM_HOOK_SLOT_IR_ADDR");
   install_one_hook(lib, "nam_resolve_amp_ui_desc", "NAM_HOOK_SLOT_UI_DESC_ADDR");
   install_one_hook(lib, "nam_resolve_amp_ui_tag", "NAM_HOOK_SLOT_UI_TAG_ADDR");
+  install_one_hook(lib, "nam_process_wake_chorus", "NAM_HOOK_SLOT_WAKE_CHORUS_ADDR");
+  install_one_hook(lib, "nam_resolve_fx_ui_desc", "NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR");
   install_one_hook(lib, "nam_process", "NAM_HOOK_SLOT_ADDR");
 
   // The one-time *.nam model preload (nam_hook.cpp's

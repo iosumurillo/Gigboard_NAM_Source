@@ -247,6 +247,49 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
            amp_ui_result.stub_vaddr, amp_ui_result.ui_desc_slot_addr, amp_ui_result.ui_tag_slot_addr);
   }
 
+  ElfPatchResult elf_result_cab;
+  bool has_cab_hijack = false;
+  if (target->cab_engine_vtable_vaddr != 0 && target->cab_orig_process_fn != 0)
+  {
+    if (!nam_elf_patch_gonkulator(evil_data, evil_len, tramp, target->cab_engine_vtable_vaddr,
+                                   target->cab_orig_process_fn,
+                                   target->cab_process_slot ? target->cab_process_slot : 8u,
+                                   &elf_result_cab, err, err_size))
+      goto cleanup;
+    has_cab_hijack = true;
+    report(progress, progress_user_data,
+           "OK  ELF hook patched (Stock Cab): trampoline @ 0x%x, hook_slot @ 0x%x",
+           elf_result_cab.trampoline_vaddr, elf_result_cab.hook_slot_addr);
+  }
+
+  ElfPatchResult elf_result_ir;
+  bool has_ir_hijack = false;
+  if (target->ir_engine_vtable_vaddr != 0 && target->ir_orig_process_fn != 0)
+  {
+    if (!nam_elf_patch_gonkulator(evil_data, evil_len, tramp, target->ir_engine_vtable_vaddr,
+                                   target->ir_orig_process_fn,
+                                   target->ir_process_slot ? target->ir_process_slot : 7u,
+                                   &elf_result_ir, err, err_size))
+      goto cleanup;
+    has_ir_hijack = true;
+    report(progress, progress_user_data,
+           "OK  ELF hook patched (IR / IR 1024): trampoline @ 0x%x, hook_slot @ 0x%x",
+           elf_result_ir.trampoline_vaddr, elf_result_ir.hook_slot_addr);
+  }
+
+  WakeChorusPatchResult wake_chorus_result = {0};
+  bool has_wake_chorus_patch = false;
+  if (target->enable_wake_chorus)
+  {
+    if (!nam_elf_patch_wake_chorus(evil_data, evil_len, g_nam_trampoline_wake_bin,
+                                   (size_t)g_nam_trampoline_wake_bin_len, &wake_chorus_result, err, err_size))
+      goto cleanup;
+    has_wake_chorus_patch = true;
+    report(progress, progress_user_data,
+           "OK  ELF additive Wake Chorus (FX_ID 168 / ModFac 92): stub @ 0x%x, proc_slot @ 0x%x, ui_slot @ 0x%x",
+           wake_chorus_result.stub_vaddr, wake_chorus_result.process_slot_addr, wake_chorus_result.ui_desc_slot_addr);
+  }
+
   if (target->qml_rename_count > 0)
   {
     if (!nam_qml_patch(evil_data, evil_len, target, err, err_size))
@@ -390,6 +433,14 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
         }
       }
 
+      /* Null-pad NAM PROFILER C-string @ 0x1560ed8 so strlen() returns exact "NAM PROFILER" (12 chars) */
+      if (0x1560ed8U + 18U <= evil_len &&
+          memcmp(evil_data + 0x1560ed8U, "NAM PROFILER      ", 18U) == 0)
+      {
+        memset(evil_data + 0x1560ed8U + 12U, 0, 6U);
+        report(progress, progress_user_data, "OK  0x1560ed8 null-padded to exact \"NAM PROFILER\"");
+      }
+
       /* Add Mesa Triple Crown as true 54th Amp (index 53 / 0x35) */
       size_t tc_word_ok = 0;
       if (TC_AMP_LIST_OFF + TC_AMP_LIST_LEN <= evil_len &&
@@ -528,6 +579,12 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
   char hook_slot_amp_hex[32];
   if (has_amp_hijack)
     snprintf(hook_slot_amp_hex, sizeof(hook_slot_amp_hex), "0x%x", elf_result_amp.hook_slot_addr);
+  char hook_slot_cab_hex[32];
+  if (has_cab_hijack)
+    snprintf(hook_slot_cab_hex, sizeof(hook_slot_cab_hex), "0x%x", elf_result_cab.hook_slot_addr);
+  char hook_slot_ir_hex[32];
+  if (has_ir_hijack)
+    snprintf(hook_slot_ir_hex, sizeof(hook_slot_ir_hex), "0x%x", elf_result_ir.hook_slot_addr);
   char hook_slot_ui_desc_hex[32];
   char hook_slot_ui_tag_hex[32];
   if (has_amp_ui_patch)
@@ -535,10 +592,23 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
     snprintf(hook_slot_ui_desc_hex, sizeof(hook_slot_ui_desc_hex), "0x%x", amp_ui_result.ui_desc_slot_addr);
     snprintf(hook_slot_ui_tag_hex, sizeof(hook_slot_ui_tag_hex), "0x%x", amp_ui_result.ui_tag_slot_addr);
   }
+  char hook_slot_wake_chorus_hex[32];
+  char hook_slot_wake_ui_desc_hex[32];
+  if (has_wake_chorus_patch)
+  {
+    snprintf(hook_slot_wake_chorus_hex, sizeof(hook_slot_wake_chorus_hex), "0x%x",
+             wake_chorus_result.process_slot_addr);
+    snprintf(hook_slot_wake_ui_desc_hex, sizeof(hook_slot_wake_ui_desc_hex), "0x%x",
+             wake_chorus_result.ui_desc_slot_addr);
+  }
   if (!nam_build_launcher_script(script_data, hook_slot_hex, has_v2_hijack ? hook_slot_v2_hex : NULL,
                                   has_amp_hijack ? hook_slot_amp_hex : NULL,
+                                  has_cab_hijack ? hook_slot_cab_hex : NULL,
+                                  has_ir_hijack ? hook_slot_ir_hex : NULL,
                                   has_amp_ui_patch ? hook_slot_ui_desc_hex : NULL,
-                                  has_amp_ui_patch ? hook_slot_ui_tag_hex : NULL, &new_script, err, err_size))
+                                  has_amp_ui_patch ? hook_slot_ui_tag_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_wake_chorus_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_wake_ui_desc_hex : NULL, &new_script, err, err_size))
     goto cleanup;
   free(script_data);
   script_data = NULL;

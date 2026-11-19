@@ -43,10 +43,17 @@ const ModelTarget NAM_MODEL_TARGETS[NAM_MODEL_COUNT] = {
     .amp_engine_vtable_vaddr = 0x15ec3d8,
     .amp_orig_process_fn = 0x13a0a0,
     .amp_process_slot = 7,
+    .cab_engine_vtable_vaddr = 0x17d7e3c,
+    .cab_orig_process_fn = 0x18ea00,
+    .cab_process_slot = 8,
+    .ir_engine_vtable_vaddr = 0x15ed41c,
+    .ir_orig_process_fn = 0x16d2b8,
+    .ir_process_slot = 7,
+    .enable_wake_chorus = true,
     .qml_rename_count = 1,
     .qml_renames =
       {
-        {0x1560ed8, "82 LEAD 800 Bright", "82 LEAD 800 (NAM) "},
+        {0x1560ed8, "82 LEAD 800 Bright", "NAM PROFILER      "},
       },
   },
 };

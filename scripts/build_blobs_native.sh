@@ -42,8 +42,11 @@ mkdir -p "$WORK"
 "$AS" -mfpu=neon-vfpv4 -mfloat-abi=hard patch/trampoline_ui.S -o "$WORK"/trampoline_ui.o
 "$OBJCOPY" -O binary "$WORK"/trampoline_ui.o "$WORK"/trampoline_ui.bin
 
+"$AS" -mfpu=neon-vfpv4 -mfloat-abi=hard patch/trampoline_wake.S -o "$WORK"/trampoline_wake.o
+"$OBJCOPY" -O binary "$WORK"/trampoline_wake.o "$WORK"/trampoline_wake.bin
+
 "$STRIP" --strip-unneeded -o "$WORK"/libnam_hook.so "$WORK"/libnam_hook.unstripped.so
 "$STRIP" --strip-unneeded -o "$WORK"/libnam_preload.so "$WORK"/libnam_preload.unstripped.so
-rm -f "$WORK"/libnam_hook.unstripped.so "$WORK"/libnam_preload.unstripped.so "$WORK"/trampoline_gonk.o "$WORK"/trampoline_ui.o
+rm -f "$WORK"/libnam_hook.unstripped.so "$WORK"/libnam_preload.unstripped.so "$WORK"/trampoline_gonk.o "$WORK"/trampoline_ui.o "$WORK"/trampoline_wake.o
 
-echo "OK  wrote $WORK/{libnam_hook.so,libnam_preload.so,trampoline_gonk.bin,trampoline_ui.bin}"
+echo "OK  wrote $WORK/{libnam_hook.so,libnam_preload.so,trampoline_gonk.bin,trampoline_ui.bin,trampoline_wake.bin}"

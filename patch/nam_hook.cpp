@@ -66,6 +66,7 @@
 #include <sched.h>
 #include <string>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <type_traits>
 #include <unistd.h>
 #include <vector>
@@ -73,6 +74,10 @@
 #include "NAM/dsp.h"
 #include "NAM/get_dsp.h"
 #include "NAM/slimmable.h"
+#include "dsp_enhance_config.h"
+#include "dsp_poweramp.h"
+#include "dsp_cab_enhance.h"
+#include "dsp_wake_chorus.h"
 
 namespace
 {
@@ -102,7 +107,21 @@ void spawn_detached(F&& fn)
     return nullptr;
   };
   pthread_t tid;
-  if (pthread_create(&tid, nullptr, trampoline, ctx) != 0)
+  pthread_attr_t attr;
+  bool attr_ok = (pthread_attr_init(&attr) == 0);
+  if (attr_ok)
+  {
+    struct sched_param sp{};
+    pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
+    pthread_attr_setschedparam(&attr, &sp);
+  }
+  int rc = pthread_create(&tid, attr_ok ? &attr : nullptr, trampoline, ctx);
+  if (rc != 0 && attr_ok)
+    rc = pthread_create(&tid, nullptr, trampoline, ctx);
+  if (attr_ok)
+    pthread_attr_destroy(&attr);
+  if (rc != 0)
   {
     delete ctx;
     return;
@@ -1314,6 +1333,8 @@ struct DumbleSSSDSP
 
   float sag_env = 0.0f;
   float pi_comp_env = 0.0f;
+  float dc_x1 = 0.0f;
+  float dc_y1 = 0.0f;
   bool initialized = false;
   int last_bright = -1;
 
@@ -1329,6 +1350,8 @@ struct DumbleSSSDSP
     air_peak.reset();
     sag_env = 0.0f;
     pi_comp_env = 0.0f;
+    dc_x1 = 0.0f;
+    dc_y1 = 0.0f;
     initialized = false;
     last_bright = -1;
   }
@@ -1348,7 +1371,8 @@ struct DumbleSSSDSP
     const int br = bright ? 1 : 0;
     if (br != last_bright)
     {
-      bright_shelf.set_high_shelf(kOsFs, 3800.0f, bright ? 3.5f : 0.0f, 0.72f);
+      // JFET 1M+ input impedance sparkle (+2.8 dB @ 3.2 kHz) without ice-pick harshness
+      bright_shelf.set_high_shelf(kOsFs, 3200.0f, bright ? 2.8f : 0.0f, 0.72f);
       last_bright = br;
     }
     ToneStackSpec spec{};
@@ -1389,6 +1413,20 @@ struct DumbleSSSDSP
       for (int s = 0; s < 2; ++s)
       {
         float sig = in_hpf.tick(x_os[s]);
+        if (bright)
+        {
+          // High-headroom (~24V) JFET Input stage (+9.5 dB = 3.0x): adds 2f0 touch-sensitive snap
+          // and drives V1A into glassy SSS bloom / warm breakup, followed by ~23 Hz DC block.
+          sig *= 3.0f;
+          sig = sig + 0.055f * (sig * sig) / (1.0f + std::fabs(sig));
+          constexpr float kJfetSat = 0.14f;
+          constexpr float kJfetBias = 0.025f;
+          sig = std::tanh(sig * kJfetSat + kJfetBias) / kJfetSat - std::tanh(kJfetBias) / kJfetSat;
+          const float dc_out = sig - dc_x1 + 0.9985f * dc_y1;
+          dc_x1 = sig;
+          dc_y1 = dc_out;
+          sig = dc_out;
+        }
         sig = std::tanh(pre_gain * sig * 0.50f) / 0.50f;
         sig = bright_shelf.tick(chime_peak.tick(mid_scoop.tick(sig)));
 
@@ -2304,12 +2342,20 @@ struct ModelState
   // lost (debounced / lost the `switching` CAS).
   bool force_recalibrate = false;
 
-  // Active 3-band Tone Stack + Presence + Tight Boost filters
+  // Active 3-band Tone Stack + Presence + Depth (125 Hz) + Tight Boost filters
+  Biquad tone_depth[kMaxChannels];
   Biquad tone_bass[kMaxChannels];
   Biquad tone_mid[kMaxChannels];
   Biquad tone_treble[kMaxChannels];
   Biquad tone_presence[kMaxChannels];
   Biquad tight_boost[kMaxChannels];
+  uint32_t eq_cached_channels = 0;
+  float last_depth_raw = -1.0f;
+  float last_bass_raw = -1.0f;
+  float last_mid_raw = -1.0f;
+  float last_treble_raw = -1.0f;
+  float last_presence_raw = -1.0f;
+  bool last_bright_on = false;
 
   // Mesa Triple Crown (TC-100) & Mesa Lone Star additive per-channel DSP state
   MesaTripleCrownDSP mesa_tc[kMaxChannels];
@@ -2595,9 +2641,11 @@ void switch_model_in_background(ModelState& s, float raw, bool force_reload_same
       } reset{s.switching};
 
       const int idx = knob_value_to_index(raw, static_cast<int>(g_cached_models.size()), dynamic_steps);
-      if (idx == -2 || (idx == s.active_index.load(std::memory_order_acquire) && !force_reload_same_model))
+      const bool already_settled = s.ready.load(std::memory_order_acquire);
+      if (idx == -2 || (already_settled && idx == s.active_index.load(std::memory_order_acquire) && !force_reload_same_model))
         return; // no files found at all, or knob moved but landed back on the same state
-                // (unless a forced recalibration deliberately wants this same model rebuilt)
+                // (unless initial pickup hasn't settled yet or a forced recalibration deliberately
+                // wants this same model rebuilt)
 
       if (idx == -1)
       {
@@ -2870,6 +2918,9 @@ extern "C" void nam_process_gonk(void* this_, uint32_t /*param2*/, float** input
   if (numChannels > kMaxChannels)
     numChannels = kMaxChannels;
 
+  if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
+
   auto& s = state_for(this_); // per-engine-instance state -- see its own comment
   const int32_t kFadeOutLenSamples = fade_out_len_samples();
   const int32_t kFadeInLenSamples = fade_in_len_samples();
@@ -3077,6 +3128,9 @@ extern "C" void nam_process_gonk(void* this_, uint32_t /*param2*/, float** input
   // previous model can push a newly-switched-to model out of its trained
   // range -- reported on real hardware as distortion that persists after a
   // model switch, not just a transient at the switch itself.
+  if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
+
   for (uint32_t ch = 0; ch < numChannels; ++ch)
     if (input[ch] && output[ch])
       for (int32_t i = 0; i < numFrames; ++i)
@@ -3355,20 +3409,290 @@ extern "C" int nam_debug_pending_ready_for(void* this_)
   return state_for(this_).pending_ready.load(std::memory_order_acquire) ? 1 : 0;
 }
 
-// Original AmpCab process function in Evil (Gigboard 2.7)
-typedef void (*amp_process_fn)(void*, uint32_t, float**, uint32_t, float**, int32_t, uint32_t*, void*);
-static amp_process_fn orig_amp_process()
+// Original Evil DSP block process functions (Gigboard 2.7 default VAs)
+typedef void (*dsp_block_process_fn)(void*, uint32_t, float**, uint32_t, float**, int32_t, uint32_t*, void*);
+
+static dsp_block_process_fn resolve_block_fn(const char* env_name, uintptr_t default_addr)
 {
-  static amp_process_fn fn = []() -> amp_process_fn {
-    if (const char* env = std::getenv("NAM_ORIG_AMP_PROCESS_ADDR"))
+  if (env_name)
+  {
+    if (const char* env = std::getenv(env_name))
     {
-      uintptr_t addr = static_cast<uintptr_t>(std::strtoul(env, nullptr, 0));
+      const uintptr_t addr = static_cast<uintptr_t>(std::strtoul(env, nullptr, 0));
       if (addr != 0)
-        return reinterpret_cast<amp_process_fn>(addr);
+        return reinterpret_cast<dsp_block_process_fn>(addr);
     }
-    return reinterpret_cast<amp_process_fn>(0x13a0a0);
-  }();
+  }
+  return reinterpret_cast<dsp_block_process_fn>(default_addr);
+}
+
+static dsp_block_process_fn orig_amp_process()
+{
+  static dsp_block_process_fn fn = resolve_block_fn("NAM_ORIG_AMP_PROCESS_ADDR", 0x13a0a0);
   return fn;
+}
+
+static dsp_block_process_fn orig_cab_process()
+{
+  static dsp_block_process_fn fn = resolve_block_fn("NAM_ORIG_CAB_PROCESS_ADDR", 0x18ea00);
+  return fn;
+}
+
+static dsp_block_process_fn orig_ir_process()
+{
+  static dsp_block_process_fn fn = resolve_block_fn("NAM_ORIG_IR_PROCESS_ADDR", 0x16d2b8);
+  return fn;
+}
+
+namespace
+{
+
+constexpr const char* kPersistentDspCfgPath = "/media/az01-internal/Evil/dsp_enhance.cfg";
+constexpr const char* kFallbackDspCfgPath = "/usr/Evil/dsp_enhance.cfg";
+
+hr_dsp::ConfigStore& dsp_config_store()
+{
+  static hr_dsp::ConfigStore store;
+  return store;
+}
+
+std::atomic<bool> g_dsp_cfg_watcher_started{false};
+
+void write_default_cfg_if_missing(const char* path)
+{
+  if (!path || ::access(path, F_OK) == 0)
+    return;
+  if (::access("/media/az01-internal/Evil", W_OK) != 0)
+    return;
+  if (std::FILE* fp = std::fopen(path, "w"))
+  {
+    std::fputs(
+        "# HeadRush Gigboard 2.7 Studio DSP Enhancements\n"
+        "# Edited changes reload automatically (~1.5s, click-free, zero audio allocation).\n"
+        "# Presets: off | subtle | studio | cranked\n"
+        "enable = true\n"
+        "\n"
+        "# Stock Amp -> Reactive Tube Power Amp + NFB Speaker Impedance\n"
+        "poweramp_enable = true\n"
+        "poweramp_on_nam = false\n"
+        "poweramp_topology = auto      # auto | off | clean | british | modern | class_a | kt88\n"
+        "poweramp_intensity = 0.72     # 0.0 .. 1.5\n"
+        "poweramp_sag = 0.60           # 0.0 .. 1.5\n"
+        "poweramp_nfb_depth = 0.75     # 0.0 .. 1.5\n"
+        "\n"
+        "# Stock Cab (Cab block): Coil Breakup + Short Stereo ER + Phase + Delay\n"
+        "cab_enable = true\n"
+        "cab_breakup = 0.35            # 0.0 .. 1.0\n"
+        "cab_er_mix = 0.14             # 0.0 .. 0.50\n"
+        "cab_er_size = 1.00            # 0.5 .. 1.5\n"
+        "cab_polarity_180 = false      # false (0 deg) | true (180 deg)\n"
+        "cab_phase_deg = 0.0           # 0.0 .. 180.0 continuous All-Pass phase rotation\n"
+        "cab_phase_hz = 200.0          # 40.0 .. 2000.0 All-Pass pivot Hz\n"
+        "cab_delay_ms = 0.0            # 0.0 .. 50.0 sub-sample alignment delay (ms)\n"
+        "\n"
+        "# IR / IR (1024) Loader Enhancement\n"
+        "ir_enable = true\n"
+        "ir_breakup = 0.18             # 0.0 .. 1.0\n"
+        "ir_er_mix = 0.10              # 0.0 .. 0.50\n"
+        "ir_er_size = 1.00             # 0.5 .. 1.5\n"
+        "ir_polarity_180 = false\n"
+        "ir_phase_deg = 0.0            # 0.0 .. 180.0\n"
+        "ir_phase_hz = 200.0\n"
+        "ir_delay_ms = 0.0             # 0.0 .. 50.0 ms\n",
+        fp);
+    std::fclose(fp);
+  }
+}
+
+void reload_dsp_config_once(bool create_template_if_missing)
+{
+  hr_dsp::DspEnhanceConfig fresh;
+  const char* env_path = std::getenv("HR_DSP_CONFIG_PATH");
+  if (env_path && *env_path)
+  {
+    hr_dsp::load_config_from_path(env_path, fresh);
+  }
+  else
+  {
+    if (create_template_if_missing)
+      write_default_cfg_if_missing(kPersistentDspCfgPath);
+    hr_dsp::load_config_from_path(kFallbackDspCfgPath, fresh);
+    hr_dsp::load_config_from_path(kPersistentDspCfgPath, fresh);
+  }
+  dsp_config_store().store(fresh);
+}
+
+void ensure_dsp_config_watcher_started()
+{
+  if (g_dsp_cfg_watcher_started.load(std::memory_order_acquire))
+    return;
+  if (g_dsp_cfg_watcher_started.exchange(true, std::memory_order_acq_rel))
+    return;
+
+  // Never perform synchronous fopen/stat on the real-time audio thread; let the
+  // detached low-priority watcher load/create dsp_enhance.cfg asynchronously.
+  spawn_detached([]() {
+    lower_background_thread_priority();
+    const char* env_init = std::getenv("HR_DSP_CONFIG_PATH");
+    if (!env_init || !*env_init)
+      ::usleep(1500000);
+    time_t last_mtime = 0;
+    off_t last_size = -1;
+    reload_dsp_config_once(true);
+    for (;;)
+    {
+      const char* env_path = std::getenv("HR_DSP_CONFIG_PATH");
+      const char* watch = (env_path && *env_path) ? env_path : kPersistentDspCfgPath;
+      struct stat st{};
+      if (::stat(watch, &st) == 0)
+      {
+        if (st.st_mtime != last_mtime || st.st_size != last_size)
+        {
+          last_mtime = st.st_mtime;
+          last_size = st.st_size;
+          reload_dsp_config_once(false);
+        }
+      }
+      ::usleep(1500000);
+    }
+  });
+}
+
+float read_amp_norm_param(const uint8_t* self, size_t off, float def_val)
+{
+  const float v = *reinterpret_cast<const float*>(self + off);
+  if (std::isnan(v) || std::isinf(v))
+    return def_val;
+  if (v > 1.0f && v <= 100.0f)
+    return v / 100.0f;
+  return std::clamp(v, 0.0f, 1.0f);
+}
+
+void apply_poweramp_post_stage(void* this_, const uint8_t* self, int32_t amp_type, int32_t amp_type_b,
+                               float** output, uint32_t numChannels, int32_t numFrames,
+                               const hr_dsp::DspEnhanceConfig& cfg, bool is_nam_model)
+{
+  if (!cfg.master_enable || !cfg.poweramp_enable || cfg.poweramp_intensity <= 1e-4f)
+    return;
+  if (is_nam_model && !cfg.poweramp_on_nam)
+    return;
+
+  auto* pa_ptr = hr_dsp::poweramp_pool().try_get(this_);
+  if (!pa_ptr)
+    return; // pool exhausted by live blocks -- never share state, pass through
+  auto& pa = *pa_ptr;
+  if (*(self + 0x95a5) != 0)
+  {
+    pa.reset();
+    return;
+  }
+  // Evil may hand the same buffer to both channels; processing it twice
+  // through two independent stateful channels would double the effect.
+  if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
+
+  const float pres01 = read_amp_norm_param(self, 0x9510, 0.5f);
+  const float res01 = read_amp_norm_param(self, 0x9514, 0.5f);
+  const float fs = static_cast<float>(kSampleRate);
+
+  for (uint32_t ch = 0; ch < numChannels; ++ch)
+  {
+    if (!output[ch])
+      continue;
+    hr_dsp::PowerAmpTopology topo = hr_dsp::PA_BRITISH_EL34;
+    if (cfg.poweramp_topo_override >= 0)
+    {
+      topo = static_cast<hr_dsp::PowerAmpTopology>(cfg.poweramp_topo_override);
+    }
+    else if (!is_nam_model)
+    {
+      const int32_t ch_type = (ch == 0) ? amp_type : ((amp_type_b >= 0 && amp_type_b < 53) ? amp_type_b : amp_type);
+      topo = hr_dsp::poweramp_topology_for_amp_type(ch_type);
+    }
+    pa.ch[ch].process_block(output[ch], numFrames, topo, cfg.poweramp_intensity,
+                            cfg.poweramp_sag, cfg.poweramp_nfb_depth, pres01, res01, fs);
+  }
+}
+
+void process_cab_or_ir_post(void* this_, uint32_t param2, float** input, uint32_t numChannels,
+                            float** output, int32_t numFrames, uint32_t* flags, void* ctx,
+                            dsp_block_process_fn orig_fn, size_t active_byte_off,
+                            size_t fade_gain_off, bool is_ir)
+{
+  flush_denormals_to_zero();
+  if (!this_ || !orig_fn)
+    return;
+
+  orig_fn(this_, param2, input, numChannels, output, numFrames, flags, ctx);
+
+  if (numFrames <= 0 || !output || numChannels == 0)
+    return;
+  if (numChannels > kMaxChannels)
+    numChannels = kMaxChannels;
+
+  ensure_dsp_config_watcher_started();
+  const auto cfg = dsp_config_store().load_rt();
+  const auto* self = reinterpret_cast<const uint8_t*>(this_);
+  const uint8_t active_byte = *(self + active_byte_off);
+  const float fade_gain = *reinterpret_cast<const float*>(self + fade_gain_off);
+  const bool bypassed = (active_byte == 0 && fade_gain <= 1e-4f);
+
+  hr_dsp::CabEnhanceParams p;
+  if (is_ir)
+  {
+    p.enable = cfg.master_enable && cfg.ir_enable;
+    p.breakup = cfg.ir_breakup;
+    p.er_mix = cfg.ir_er_mix;
+    p.er_size = cfg.ir_er_size;
+    p.polarity_180 = cfg.ir_polarity_180;
+    p.phase_deg = cfg.ir_phase_deg;
+    p.phase_hz = cfg.ir_phase_hz;
+    p.delay_ms = cfg.ir_delay_ms;
+  }
+  else
+  {
+    p.enable = cfg.master_enable && cfg.cab_enable;
+    p.breakup = cfg.cab_breakup;
+    p.er_mix = cfg.cab_er_mix;
+    p.er_size = cfg.cab_er_size;
+    p.polarity_180 = cfg.cab_polarity_180;
+    p.phase_deg = cfg.cab_phase_deg;
+    p.phase_hz = cfg.cab_phase_hz;
+    p.delay_ms = cfg.cab_delay_ms;
+  }
+
+  // Same buffer for both channels -> process once (mono), never twice.
+  if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
+
+  // nullptr = every slot belongs to a live block: pass audio through untouched
+  // rather than cross-feeding this block's stream into another block's state.
+  if (auto* stage = hr_dsp::cab_pool().try_get(this_))
+    stage->process_block(output, numChannels, numFrames, p, static_cast<float>(kSampleRate), bypassed);
+}
+
+} // namespace
+
+extern "C" void nam_dsp_enhance_reload_config(void)
+{
+  reload_dsp_config_once(false);
+}
+
+extern "C" void nam_process_cab(void* this_, uint32_t param2, float** input, uint32_t numChannels,
+                                float** output, int32_t numFrames, uint32_t* flags, void* ctx)
+{
+  // Verified Evil 2.7 N8EvilDSPs3CabE offsets: *(this+0x26b)=On (1=On,0=Bypass), *(this+0x274)=fade gain
+  process_cab_or_ir_post(this_, param2, input, numChannels, output, numFrames, flags, ctx,
+                         orig_cab_process(), 0x26bu, 0x274u, false);
+}
+
+extern "C" void nam_process_ir(void* this_, uint32_t param2, float** input, uint32_t numChannels,
+                               float** output, int32_t numFrames, uint32_t* flags, void* ctx)
+{
+  // Verified Evil 2.7 N8EvilDSPs8IRLoaderE offsets (shared by IR & IR 1024):
+  // *(this+0x2b6)=On (1=On,0=Bypass), *(this+0x2b8)=fade gain
+  process_cab_or_ir_post(this_, param2, input, numChannels, output, numFrames, flags, ctx,
+                         orig_ir_process(), 0x2b6u, 0x2b8u, true);
 }
 
 extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uint32_t numChannels,
@@ -3450,7 +3774,10 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
         return;
       }
 
-      auto& s = state_for(this_);
+      if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
+
+  auto& s = state_for(this_);
       // Verified Amp1 offsets:
       //   UI 0x0f (IDs 53..60): 0x9504=GainB(Drive), 0x9500=GainA(Volume), 0x9508=Master, 0x9510=Presence
       //   UI 0x29 / 0x2b (5150 IDs 61..62): 0x9500=GainA(Pre Gain), 0x9504=GainB(Resonance),
@@ -3526,8 +3853,14 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
   if (amp_type != 37 && amp_type != 27 && amp_type_b != 37 && amp_type_b != 27)
   {
     orig_amp_process()(this_, param2, input, numChannels, output, numFrames, flags, ctx);
+    ensure_dsp_config_watcher_started();
+    const auto cfg = dsp_config_store().load_rt();
+    apply_poweramp_post_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg, false);
     return;
   }
+
+  if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
 
   auto& s = state_for(this_);
   const int32_t kFadeOutLenSamples = fade_out_len_samples();
@@ -3540,39 +3873,59 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     return std::clamp(v, 0.0f, 1.0f);
   };
 
-  // Hardware-verified AmpCab offsets (confirmed via live amp_debug telemetry,
-  // evil.db preset schema, and disassembly of 0x145634 / 0x137e58):
-  //   0x9500: Gain       (Page 1, Knob 1: 0.0..1.0, default 0.5)
-  //   0x9510: Presence   (Page 1, Knob 2: 0.0..1.0, default 0.5)
+  // Hardware-verified AmpCab offsets (disassembly of 0x13e500..0x13f420 / 0x145d00..0x146d00):
+  //   0x9500: GainA      (Page 1, Knob 1: 0.0..1.0, default 0.5)
+  //   0x9510: Presence   (Page 1, Knob 2: 0.0..1.0, default 0.5) -> 4500 Hz High Shelf (±12 dB)
   //   0x9508: Master     (Page 1, Knob 3: 0.0..1.0, default 0.5)
-  //   0x9524: Bass       (Page 2, Knob 1: 0.0..1.0, default 0.5)
-  //   0x9528: Mid        (Page 2, Knob 2: 0.0..1.0, default 0.5)
-  //   0x952c: Treble     (Page 2, Knob 3: 0.0..1.0, default 0.5)
-  //   0x9538: Depth      (Page 3, Knob 1: 0.0..1.0, default 0.5) -> NAM Model Selector
-  //   0x9518: Bright     (Page 3, Switch: uint8_t, 0=Off, 1=On)  -> Pre-NAM Tight Cut HPF
+  //   0x9524: Treble     (Page 2, Knob 1: 0.0..1.0, default 0.5) -> 2000 Hz High Shelf (±12 dB)
+  //   0x9528: Mid        (Page 2, Knob 2: 0.0..1.0, default 0.5) -> 750 Hz Peaking Q=0.70 (±12 dB)
+  //   0x952c: Bass       (Page 2, Knob 3: 0.0..1.0, default 0.5) -> 300 Hz Low Shelf (±12 dB)
+  //   0x9514: Depth      (Page 3, Knob 1, Engine Resonance: 0.0..1.0, default 0.5) -> 125 Hz Low Shelf (±6 dB)
+  //   0x9538: NAM Model  (Page 3, Knob 2, Engine TremDepth: 0.0..1.0, default 0.5) -> .nam Selector
+  //   0x9518: Bright     (Page 3, Switch: uint8_t, 0=Off, 1=On)  -> Pre-NAM Tight Cut HPF (150 Hz)
   //   0x95a5: Bypass     (Block On/Off:   uint8_t, 0=On,  1=Bypassed/Off)
 
   const float gain_raw         = read_param(0x9500, 0.5f);
   const float presence_raw     = read_param(0x9510, 0.5f);
   const float master_raw       = read_param(0x9508, 0.5f);
-  const float bass_raw         = read_param(0x9524, 0.5f);
+  const float treble_raw       = read_param(0x9524, 0.5f);
   const float mid_raw          = read_param(0x9528, 0.5f);
-  const float treble_raw       = read_param(0x952c, 0.5f);
+  const float bass_raw         = read_param(0x952c, 0.5f);
+  const float depth_raw        = read_param(0x9514, 0.5f);
+  const float poweramp_raw     = read_param(0x9504, 0.0f);
   const float model_select_raw = read_param(0x9538, 0.5f);
   const bool bright_on         = (*(self + 0x9518) != 0);
   const uint8_t bypass_byte    = *(self + 0x95a5);
 
-  const float mid_freq_hz = 750.0f; // Classic British Marshall mid sweet-spot for tone stack
+  const float fs = static_cast<float>(kSampleRate);
 
-  // Configure active tone-stack filters (at 0.5 / 50%, gain_db is 0.0 dB -> exact unity)
-  for (uint32_t ch = 0; ch < numChannels; ++ch)
+  // Configure TONEX-matched active EQ filters only when knobs or channel count change
+  // (at 0.5 / 50%, gain_db is 0.0 dB -> exact unity)
+  if (s.eq_cached_channels != numChannels ||
+      depth_raw != s.last_depth_raw ||
+      bass_raw != s.last_bass_raw ||
+      mid_raw != s.last_mid_raw ||
+      treble_raw != s.last_treble_raw ||
+      presence_raw != s.last_presence_raw ||
+      bright_on != s.last_bright_on)
   {
-    s.tone_bass[ch].set_low_shelf(static_cast<float>(kSampleRate), 100.0f, (bass_raw - 0.5f) * 24.0f);
-    s.tone_mid[ch].set_peaking(static_cast<float>(kSampleRate), mid_freq_hz, (mid_raw - 0.5f) * 24.0f, 1.0f);
-    s.tone_treble[ch].set_high_shelf(static_cast<float>(kSampleRate), 3500.0f, (treble_raw - 0.5f) * 24.0f);
-    s.tone_presence[ch].set_high_shelf(static_cast<float>(kSampleRate), 6000.0f, (presence_raw - 0.5f) * 20.0f);
-    if (bright_on)
-      s.tight_boost[ch].set_high_pass(static_cast<float>(kSampleRate), 150.0f, 0.707f);
+    for (uint32_t ch = 0; ch < numChannels; ++ch)
+    {
+      s.tone_depth[ch].set_low_shelf(fs, 125.0f, (depth_raw - 0.5f) * 12.0f);
+      s.tone_bass[ch].set_low_shelf(fs, 300.0f, (bass_raw - 0.5f) * 24.0f);
+      s.tone_mid[ch].set_peaking(fs, 750.0f, (mid_raw - 0.5f) * 24.0f, 0.70f);
+      s.tone_treble[ch].set_high_shelf(fs, 2000.0f, (treble_raw - 0.5f) * 24.0f);
+      s.tone_presence[ch].set_high_shelf(fs, 4500.0f, (presence_raw - 0.5f) * 24.0f);
+      if (bright_on)
+        s.tight_boost[ch].set_high_pass(fs, 150.0f, 0.707f);
+    }
+    s.eq_cached_channels = numChannels;
+    s.last_depth_raw = depth_raw;
+    s.last_bass_raw = bass_raw;
+    s.last_mid_raw = mid_raw;
+    s.last_treble_raw = treble_raw;
+    s.last_presence_raw = presence_raw;
+    s.last_bright_on = bright_on;
   }
 
   s.last_seen_knob_raw.store(model_select_raw, std::memory_order_release);
@@ -3594,8 +3947,18 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     {
       if (s.fade_state.load(std::memory_order_relaxed) == 0)
       {
-        s.fade_state.store(1, std::memory_order_relaxed);
-        s.fade_progress = 0;
+        if (s.active_index.load(std::memory_order_relaxed) < 0 || !s.dsp[0])
+        {
+          // Already silent (no active .nam loaded) -- skip fade-out and start background load immediately.
+          s.fade_state.store(3, std::memory_order_relaxed);
+          s.fade_progress = 0;
+          switch_model_in_background(s, model_select_raw, s.force_recalibrate, false);
+        }
+        else
+        {
+          s.fade_state.store(1, std::memory_order_relaxed);
+          s.fade_progress = 0;
+        }
       }
     }
 
@@ -3644,8 +4007,10 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
 
   // Bypass (0x95a5 != 0) or model not yet ready: dry passthrough.
   // Checked AFTER the background model-switch state machine above so models
-  // continue preloading even while the block is bypassed.
-  if (bypass_byte != 0 || !ready || !s.dsp[0])
+  // continue preloading even while the block is bypassed. Do NOT check !s.dsp[0]
+  // here: unmapped knob steps intentionally leave s.dsp[0]==nullptr while ready==true,
+  // and returning early would deadlock fade_state==1 when turning back to a model.
+  if (bypass_byte != 0 || !ready)
   {
     for (uint32_t ch = 0; ch < numChannels; ++ch)
       if (input[ch] && output[ch])
@@ -3682,7 +4047,7 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     {
       if (!input[ch] || !output[ch])
         continue;
-      if (silent_active)
+      if (silent_active || !s.dsp[ch])
       {
         std::fill(output[ch], output[ch] + numFrames, 0.0f);
         continue;
@@ -3698,7 +4063,7 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     {
       if (!input[ch] || !output[ch])
         continue;
-      if (silent_active)
+      if (silent_active || !s.dsp[ch])
       {
         std::fill(output[ch], output[ch] + numFrames, 0.0f);
         continue;
@@ -3740,6 +4105,11 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     {
       if (!input[ch] || !output[ch])
         continue;
+      if (!s.dsp[ch])
+      {
+        std::fill(output[ch], output[ch] + numFrames, 0.0f);
+        continue;
+      }
       for (int32_t i = 0; i < numFrames; ++i)
         output[ch][i] *= raised_cosine_ramp(s.fade_progress + i, kFadeInLenSamples);
 
@@ -3761,7 +4131,7 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     }
   }
 
-  // Post-NAM conditioning: Active 3-Band EQ + Presence + Master Volume + Clamp
+  // Post-NAM conditioning: TONEX-matched 5-Band EQ (Depth + B/M/T + Presence) + Master Volume + Clamp
   for (uint32_t ch = 0; ch < numChannels; ++ch)
   {
     if (!input[ch] || !output[ch])
@@ -3769,6 +4139,7 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     for (int32_t i = 0; i < numFrames; ++i)
     {
       float sample = output[ch][i];
+      sample = s.tone_depth[ch].process(sample);
       sample = s.tone_bass[ch].process(sample);
       sample = s.tone_mid[ch].process(sample);
       sample = s.tone_treble[ch].process(sample);
@@ -3776,6 +4147,33 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
       output[ch][i] = std::clamp(sample * master_gain, -1.0f, 1.0f);
     }
   }
+
+  ensure_dsp_config_watcher_started();
+  auto cfg = dsp_config_store().load_rt();
+  // Selectable PowerAmp knob on NAM PROFILER (Page 2, Engine GainB 0x9504):
+  // <10%=Off, 10..28%=Clean 6L6, 28..46%=British EL34, 46..64%=Modern 6L6,
+  // 64..82%=Class A EL84, >=82%=KT88 High.
+  if (poweramp_raw >= 0.10f)
+  {
+    hr_dsp::PowerAmpTopology pa_topo = hr_dsp::PA_KT88_HIGH;
+    if (poweramp_raw < 0.28f)
+      pa_topo = hr_dsp::PA_CLEAN_6L6;
+    else if (poweramp_raw < 0.46f)
+      pa_topo = hr_dsp::PA_BRITISH_EL34;
+    else if (poweramp_raw < 0.64f)
+      pa_topo = hr_dsp::PA_MODERN_6L6;
+    else if (poweramp_raw < 0.82f)
+      pa_topo = hr_dsp::PA_CLASS_A_EL84;
+    cfg.poweramp_on_nam = true;
+    cfg.poweramp_topo_override = static_cast<int32_t>(pa_topo);
+    // Stock amps already model a power stage, so default cfg uses subtle polish (0.72).
+    // Preamp-only NAM captures have no power stage at all, so drive the tube/NFB/sag
+    // response at full presence without affecting stock amps.
+    cfg.poweramp_intensity = std::max(cfg.poweramp_intensity, 1.85f);
+    cfg.poweramp_sag = std::max(cfg.poweramp_sag, 1.65f);
+    cfg.poweramp_nfb_depth = std::max(cfg.poweramp_nfb_depth, 1.50f);
+  }
+  apply_poweramp_post_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg, true);
 }
 
 namespace
@@ -3805,8 +4203,12 @@ static_assert(sizeof(AmpUiSlot) == 28, "AmpUiSlot must match 28-byte ARM32 Evil 
 static constexpr uint32_t kUiStockCount = 53u;
 static constexpr size_t kUiSlotsPerAmp = 13u;
 static constexpr uint32_t kUiTemplateId = 0x0fu;
+static constexpr uint32_t kUiNamTemplateId = 0x1bu;
+static constexpr uint32_t kUiResonanceTemplateId = 0x2eu;
 static constexpr uint32_t kUiCustomBaseId = 0x35u;
-static constexpr uint32_t kUiCustomCount = 8u;
+static constexpr uint32_t kUiCustomAmpCount = 8u;
+static constexpr uint32_t kUiNamProfilerId = 0x3du;
+static constexpr uint32_t kUiCustomCount = 9u;
 
 #if defined(__arm__)
 static constexpr uintptr_t kStockUiDescTableVa = 0x0315f09cu;
@@ -3831,7 +4233,7 @@ struct CustomUiProfile
   UiLabelSet toggle;
 };
 
-static const CustomUiProfile kCustomUiProfiles[kUiCustomCount] = {
+static const CustomUiProfile kCustomUiProfiles[kUiCustomAmpCount] = {
     // 0x35 (53): Mesa Triple Crown Ch2
     {"MesaTC2",
      {"Gain", "Gain", "Gain", "", "Gain"},
@@ -3855,7 +4257,7 @@ static const CustomUiProfile kCustomUiProfiles[kUiCustomCount] = {
      {"Gain", "Gain", "Gain", "", "Gain"},
      {"Master", "Master", "Master", "", "Master"},
      {"Level", "Level", "Level", "", "Level"},
-     {"Bright", "Bright", "Bright", "", "Bright"}},
+     {"FET Input", "FET Input", "FET", "FET", "Input"}},
     // 0x39 (57): Dumble Overdrive Special
     {"DumbleODS",
      {"Drive", "Drive", "Drive", "", "Drive"},
@@ -3947,7 +4349,7 @@ static void ensure_custom_ui_descs_initialized(const AmpUiSlot* stock_base)
     const AmpUiSlot* s_bright = find_template_slot(tpl, "Bright");
     const AmpUiSlot* s_type = find_template_slot(tpl, "Type");
 
-    for (uint32_t idx = 0; idx < kUiCustomCount; ++idx)
+    for (uint32_t idx = 0; idx < kUiCustomAmpCount; ++idx)
     {
       AmpUiSlot* dst = g_custom_ui_descs[idx];
       const CustomUiProfile& prof = kCustomUiProfiles[idx];
@@ -3974,9 +4376,95 @@ static void ensure_custom_ui_descs_initialized(const AmpUiSlot* stock_base)
         dst[8] = *s_type;
       }
     }
+
+    // 0x3d (61): NAM PROFILER -- clean 3-page layout based on 0x1b ('DCModern800')
+    // + Resonance ('0x9514' -> Depth 125 Hz ±6 dB) from 0x2e, removing unused Tremolo/Speed/Sync.
+    {
+      const AmpUiSlot* tpl_800 = stock_base + (static_cast<size_t>(kUiNamTemplateId) * kUiSlotsPerAmp);
+      const AmpUiSlot* tpl_res = stock_base + (static_cast<size_t>(kUiResonanceTemplateId) * kUiSlotsPerAmp);
+      AmpUiSlot* dst = g_custom_ui_descs[kUiNamProfilerId - kUiCustomBaseId];
+
+      const AmpUiSlot* n_gain_a = find_template_slot(tpl_800, "GainA");
+      const AmpUiSlot* n_pres = find_template_slot(tpl_800, "Presence");
+      const AmpUiSlot* n_master = find_template_slot(tpl_800, "Master");
+      const AmpUiSlot* n_treble = find_template_slot(tpl_800, "Treble");
+      const AmpUiSlot* n_mid = find_template_slot(tpl_800, "Mid");
+      const AmpUiSlot* n_bass = find_template_slot(tpl_800, "Bass");
+      const AmpUiSlot* n_res = find_template_slot(tpl_res, "Resonance");
+      const AmpUiSlot* n_trem_depth = find_template_slot(tpl_800, "TremDepth");
+      const AmpUiSlot* n_bright = find_template_slot(tpl_800, "Bright");
+      const AmpUiSlot* n_type = find_template_slot(tpl_800, "Type");
+
+      if (n_gain_a && n_pres && n_master && n_treble && n_mid && n_bass &&
+          n_res && s_gain_b && n_trem_depth && n_bright && n_type)
+      {
+        const AmpUiSlot& empty_slot = tpl_800[kUiSlotsPerAmp - 1];
+        for (size_t s = 0; s < kUiSlotsPerAmp; ++s)
+          dst[s] = empty_slot;
+
+        dst[0] = *n_gain_a;
+        dst[1] = *n_pres;
+        dst[2] = *n_master;
+        dst[3] = *n_treble;
+        dst[4] = *n_mid;
+        dst[5] = *n_bass;
+        dst[6] = *n_res;
+        apply_ui_labels(dst[6], {"Depth", "Depth", "Depth", "", "Depth"});
+        dst[7] = *n_trem_depth;
+        apply_ui_labels(dst[7], {"NAM Model", "NAM Model", "Model", "NAM", "Model"});
+        dst[8] = *n_bright;
+        apply_ui_labels(dst[8], {"Tight Cut", "Tight Cut", "Tight", "Tight", "Cut"});
+        dst[9] = *s_gain_b;
+        dst[9].flags = 0x00u;
+        apply_ui_labels(dst[9], {"PowerAmp", "PowerAmp", "PwrAmp", "Power", "Amp"});
+        dst[10] = *n_type;
+      }
+      else
+      {
+        for (size_t s = 0; s < kUiSlotsPerAmp; ++s)
+          dst[s] = tpl_800[s];
+      }
+    }
     g_ui_desc_ready.store(true, std::memory_order_release);
   }
   pthread_mutex_unlock(&g_ui_desc_mu);
+}
+
+static pthread_mutex_t g_wake_ui_desc_mu = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<bool> g_wake_ui_desc_ready{false};
+static constexpr uint32_t kFxChorusTemplateId = 71u;
+static constexpr uint32_t kFxWakeChorusId = 168u;
+static constexpr size_t kFxWakeChorusSlots = 6u; // Rate, Depth, Octave, Mix, Sync, Null
+static AmpUiSlot g_wake_ui_descs[kFxWakeChorusSlots]{};
+
+static float read_finite_float_clamped(const void* base, size_t offset, float lo, float hi, float fallback)
+{
+  const float v = *reinterpret_cast<const float*>(static_cast<const uint8_t*>(base) + offset);
+  if (!std::isfinite(v))
+    return fallback;
+  return std::clamp(v, lo, hi);
+}
+
+static void ensure_wake_ui_desc_initialized(const AmpUiSlot* const* stock_fx_tbl)
+{
+  if (g_wake_ui_desc_ready.load(std::memory_order_acquire))
+    return;
+
+  pthread_mutex_lock(&g_wake_ui_desc_mu);
+  if (!g_wake_ui_desc_ready.load(std::memory_order_relaxed) && stock_fx_tbl)
+  {
+    const AmpUiSlot* tpl = stock_fx_tbl[kFxChorusTemplateId];
+    if (tpl)
+    {
+      for (size_t s = 0; s < kFxWakeChorusSlots; ++s)
+        g_wake_ui_descs[s] = tpl[s];
+      // Slot 2: Feedback -> Octave; Slot 3: Mix/Width -> Mix.
+      apply_ui_labels(g_wake_ui_descs[2], {"Octave", "Octave", "Octave", "", "Octave"});
+      apply_ui_labels(g_wake_ui_descs[3], {"Mix", "Mix", "Mix", "", "Mix"});
+      g_wake_ui_desc_ready.store(true, std::memory_order_release);
+    }
+  }
+  pthread_mutex_unlock(&g_wake_ui_desc_mu);
 }
 
 } // namespace
@@ -4007,10 +4495,71 @@ extern "C" const char* nam_resolve_amp_ui_tag(uint32_t ui_id)
     return tag_base ? tag_base[ui_id] : "";
 
   const uint32_t custom_idx = ui_id - kUiCustomBaseId;
-  if (custom_idx < kUiCustomCount)
+  if (custom_idx < kUiCustomAmpCount)
     return kCustomUiProfiles[custom_idx].tag;
+  if (ui_id == kUiNamProfilerId)
+    return "NAMProfiler";
 
   return tag_base ? tag_base[kUiTemplateId] : "";
+}
+
+extern "C" const void* nam_resolve_fx_ui_desc(uint32_t fx_id, const void* const* stock_fx_ui_tbl)
+{
+  const AmpUiSlot* const* tbl = reinterpret_cast<const AmpUiSlot* const*>(stock_fx_ui_tbl);
+  if (!tbl)
+    return nullptr;
+
+  if (fx_id == kFxWakeChorusId)
+  {
+    ensure_wake_ui_desc_initialized(tbl);
+    return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_wake_ui_descs)
+                                                                : static_cast<const void*>(tbl[kFxChorusTemplateId]);
+  }
+
+  return tbl[fx_id];
+}
+
+extern "C" void nam_process_wake_chorus(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                        float** output, int32_t numFrames, uint32_t* /*flags*/, void* /*ctx*/)
+{
+  if (!this_ || !input || !output || numFrames <= 0 || numChannels == 0)
+    return;
+
+  const bool distinct_stereo = (numChannels >= 2 && output[0] && output[1] && output[0] != output[1]);
+  const uint32_t effective_ch = distinct_stereo ? 2u : 1u;
+
+  for (uint32_t ch = 0; ch < effective_ch; ++ch)
+  {
+    if (output[ch] && input[ch] && output[ch] != input[ch])
+      std::memcpy(output[ch], input[ch], static_cast<size_t>(numFrames) * sizeof(float));
+  }
+  if (!output[0])
+    return;
+
+  hr_dsp::WakeChorusInstance* inst = hr_dsp::wake_chorus_pool().try_get(this_);
+  if (!inst)
+    return;
+
+  // Cloned Chorus Engine ABI offsets (verified on Evil 2.7 Gigboard):
+  //   +0x26b (u8)  : active (0 = bypassed, 1 = on)
+  //   +0x31c (f32) : sample rate (Hz)
+  //   +0x328 (f32) : Rate in Hz [0.1 .. 10.0] (both free-running and Sync BPM)
+  //   +0x334 (f32) : Depth [0 .. 1]
+  //   +0x348 (f32) : Feedback -> Octave [0 .. 1]
+  //   +0x354 (f32) : Mix/Width -> Mix [0 .. 1]
+  const bool bypassed = (*(static_cast<const uint8_t*>(this_) + 0x26bu) == 0u);
+  const float fs = read_finite_float_clamped(this_, 0x31cu, 44100.0f, 96000.0f, 48000.0f);
+  const float rate_hz = read_finite_float_clamped(this_, 0x328u, 0.05f, 10.0f, 0.40f);
+
+  hr_dsp::WakeChorusParams p{};
+  p.enable = !bypassed;
+  p.rate = std::clamp((rate_hz - 0.1f) / 9.9f, 0.0f, 1.0f);
+  p.sync_hz = rate_hz;
+  p.depth = read_finite_float_clamped(this_, 0x334u, 0.0f, 1.0f, 0.50f);
+  p.octave = read_finite_float_clamped(this_, 0x348u, 0.0f, 1.0f, 0.0f);
+  p.mix = read_finite_float_clamped(this_, 0x354u, 0.0f, 1.0f, 0.50f);
+
+  inst->process_block(output, effective_ch, numFrames, p, fs, bypassed);
 }
 
 #if !defined(__arm__)
@@ -4021,6 +4570,14 @@ extern "C" void nam_set_ui_stock_tables_for_test(const void* desc_base, const ch
   g_test_stock_tag_base = tag_base;
   g_ui_desc_ready.store(false, std::memory_order_relaxed);
   pthread_mutex_unlock(&g_ui_desc_mu);
+}
+
+extern "C" void nam_reset_wake_ui_cache_for_test(void)
+{
+  pthread_mutex_lock(&g_wake_ui_desc_mu);
+  std::memset(g_wake_ui_descs, 0, sizeof(g_wake_ui_descs));
+  g_wake_ui_desc_ready.store(false, std::memory_order_relaxed);
+  pthread_mutex_unlock(&g_wake_ui_desc_mu);
 }
 #endif
 
