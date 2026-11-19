@@ -50,6 +50,7 @@
 // Until it completes, audio passes through dry (never silence, never garbage).
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -76,6 +77,8 @@
 #include "NAM/slimmable.h"
 #include "dsp_enhance_config.h"
 #include "dsp_poweramp.h"
+#include "ReactiveLoadSimulator.h"
+#include "NamLoadCalibrator.h"
 #include "dsp_cab_enhance.h"
 #include "dsp_wake_chorus.h"
 
@@ -328,6 +331,8 @@ struct CalibrationEntry
 {
   double ratio = -1.0;
   int epoch = -1;
+  bool impedance_calibrated = false;
+  dsp::NamImpedanceProfile impedance_profile{};
 };
 std::vector<CalibrationEntry> g_calibration_cache;
 std::mutex g_calibration_cache_mutex;
@@ -2313,6 +2318,10 @@ struct ModelState
   // could be mid-call on the very same object.
   std::unique_ptr<nam::DSP> pending_dsp[kMaxChannels];
   int pending_index = -1; // set before pending_ready; read only after
+  dsp::NamImpedanceProfile pending_impedance_profile{};
+  bool pending_has_impedance = false;
+  dsp::NamImpedanceProfile active_impedance_profile{};
+  bool active_has_impedance = false;
   std::atomic<bool> pending_ready{false};
   // 0=steady, 1=fading out the old model, 2=fading in the new one. Atomic
   // because switch_model_in_background (background thread) reads it to
@@ -2656,6 +2665,7 @@ void switch_model_in_background(ModelState& s, float raw, bool force_reload_same
         for (int i = 0; i < kMaxChannels; ++i)
           s.pending_dsp[i].reset();
         s.pending_index = idx;
+        s.pending_has_impedance = false;
         s.pending_ready.store(true, std::memory_order_release);
         return;
       }
@@ -2788,12 +2798,80 @@ void switch_model_in_background(ModelState& s, float raw, bool force_reload_same
           }
         }
       }
+      // Offline NAM impedance/compression footprint calibration (runs once per model on cache miss).
+      dsp::NamImpedanceProfile imp_profile{};
+      bool has_imp_profile = false;
+      if (loaded[0])
+      {
+        {
+          std::lock_guard<std::mutex> lock(g_calibration_cache_mutex);
+          if (static_cast<size_t>(idx) < g_calibration_cache.size() &&
+              g_calibration_cache[static_cast<size_t>(idx)].impedance_calibrated)
+          {
+            imp_profile = g_calibration_cache[static_cast<size_t>(idx)].impedance_profile;
+            has_imp_profile = true;
+          }
+        }
+        if (!has_imp_profile)
+        {
+          auto cal = std::make_unique<dsp::NamLoadCalibrator>();
+          auto cal_cfg = cal->getConfig();
+          constexpr int32_t kCalAnalyzeSlice = 48;
+          cal_cfg.callbackBlockSize = kCalAnalyzeSlice;
+          cal->setConfig(cal_cfg);
+
+          std::array<float, kCalAnalyzeSlice> in_scratch{};
+          std::array<float, kCalAnalyzeSlice> out_scratch{};
+          auto cb = [&](float* buf, int n) {
+            if (!buf || n <= 0)
+              return;
+            int off = 0;
+            while (off < n)
+            {
+              const int chunk = std::min(n - off, kCalAnalyzeSlice);
+              std::memcpy(in_scratch.data(), buf + off, static_cast<size_t>(chunk) * sizeof(float));
+              float* in_arr[1] = {in_scratch.data()};
+              float* out_arr[1] = {out_scratch.data()};
+              loaded[0]->process(in_arr, out_arr, chunk);
+              std::memcpy(buf + off, out_scratch.data(), static_cast<size_t>(chunk) * sizeof(float));
+              off += chunk;
+              usleep(250);
+            }
+          };
+
+          imp_profile = cal->analyze(static_cast<float>(kSampleRate), cb);
+          has_imp_profile = true;
+
+          // Re-prewarm channel 0 briefly so WaveNet/LSTM internal state settles back to clean silence
+          std::fill(in_scratch.begin(), in_scratch.end(), 0.0f);
+          constexpr int32_t kPostCalSilence = 4096;
+          for (int32_t done = 0; done < kPostCalSilence; done += kCalAnalyzeSlice)
+          {
+            float* in_arr[1] = {in_scratch.data()};
+            float* out_arr[1] = {out_scratch.data()};
+            loaded[0]->process(in_arr, out_arr, kCalAnalyzeSlice);
+            usleep(250);
+          }
+
+          {
+            std::lock_guard<std::mutex> lock(g_calibration_cache_mutex);
+            if (static_cast<size_t>(idx) < g_calibration_cache.size())
+            {
+              g_calibration_cache[static_cast<size_t>(idx)].impedance_profile = imp_profile;
+              g_calibration_cache[static_cast<size_t>(idx)].impedance_calibrated = true;
+            }
+          }
+        }
+      }
+
       // Stage into pending_dsp, NOT dsp[] directly -- the audio thread
       // (nam_process_gonk) is the only thing that ever installs into dsp[],
       // once it's ready to duck-and-switch. See ModelState's own comment.
       for (int i = 0; i < kMaxChannels; ++i)
         s.pending_dsp[i] = std::move(loaded[i]);
       s.pending_index = idx;
+      s.pending_impedance_profile = imp_profile;
+      s.pending_has_impedance = has_imp_profile;
       s.pending_ready.store(true, std::memory_order_release);
     }
     catch (...)
@@ -2805,6 +2883,22 @@ void switch_model_in_background(ModelState& s, float raw, bool force_reload_same
     }
   });
 }
+
+enum class AmpStageRoute
+{
+  Stock,
+  Custom,
+  NamAmp,
+  NamPedal
+};
+
+void ensure_dsp_config_watcher_started();
+hr_dsp::DspEnhanceConfig load_rt_dsp_config();
+void apply_amp_output_stage(void* this_, const uint8_t* self, int32_t amp_type, int32_t amp_type_b,
+                            float** output, uint32_t numChannels, int32_t numFrames,
+                            const hr_dsp::DspEnhanceConfig& cfg, AmpStageRoute route,
+                            float pres01, float depth01,
+                            const dsp::NamImpedanceProfile* nam_profile);
 
 } // namespace
 
@@ -3080,6 +3174,8 @@ extern "C" void nam_process_gonk(void* this_, uint32_t /*param2*/, float** input
       for (int i = 0; i < kMaxChannels; ++i)
         s.dsp[i] = std::move(s.pending_dsp[i]);
       s.active_index.store(s.pending_index, std::memory_order_release);
+      s.active_impedance_profile = s.pending_impedance_profile;
+      s.active_has_impedance = s.pending_has_impedance;
       s.pending_ready.store(false, std::memory_order_release);
       s.ready.store(true, std::memory_order_release);
       ready = true;
@@ -3094,6 +3190,8 @@ extern "C" void nam_process_gonk(void* this_, uint32_t /*param2*/, float** input
       for (int i = 0; i < kMaxChannels; ++i)
         s.dsp[i] = std::move(s.pending_dsp[i]);
       s.active_index.store(s.pending_index, std::memory_order_release);
+      s.active_impedance_profile = s.pending_impedance_profile;
+      s.active_has_impedance = s.pending_has_impedance;
       s.pending_ready.store(false, std::memory_order_release);
       s.fade_progress = 0;
       s.fade_state.store(s.pending_index < 0 ? 0 : 2, std::memory_order_relaxed);
@@ -3258,6 +3356,12 @@ extern "C" void nam_process_gonk(void* this_, uint32_t /*param2*/, float** input
     if (input[ch] && output[ch])
       for (int32_t i = 0; i < numFrames; ++i)
         output[ch][i] = std::clamp(output[ch][i] * out_gain, -1.0f, 1.0f);
+
+  ensure_dsp_config_watcher_started();
+  const auto cfg = load_rt_dsp_config();
+  apply_amp_output_stage(this_, nullptr, -1, -1, output, numChannels, numFrames, cfg,
+                         AmpStageRoute::NamPedal, 0.5f, 0.5f,
+                         s.active_has_impedance ? &s.active_impedance_profile : nullptr);
 }
 
 // ---- Input/Output trim (current, additive design only) ----
@@ -3456,6 +3560,11 @@ hr_dsp::ConfigStore& dsp_config_store()
   return store;
 }
 
+hr_dsp::DspEnhanceConfig load_rt_dsp_config()
+{
+  return dsp_config_store().load_rt();
+}
+
 std::atomic<bool> g_dsp_cfg_watcher_started{false};
 
 void write_default_cfg_if_missing(const char* path)
@@ -3471,6 +3580,28 @@ void write_default_cfg_if_missing(const char* path)
         "# Edited changes reload automatically (~1.5s, click-free, zero audio allocation).\n"
         "# Presets: off | subtle | studio | cranked\n"
         "enable = true\n"
+        "\n"
+        "# Switchable Reactive Speaker-Amp Interaction + Offline NAM Auto-Calibrator\n"
+        "# Modes: legacy | reactive | hybrid\n"
+        "reactive_load_mode = hybrid\n"
+        "reactive_load_preset = auto       # auto | v30 | greenback | open_2x12 | thiele_1x12\n"
+        "reactive_auto_calibrate = true\n"
+        "reactive_on_stock = true\n"
+        "reactive_on_custom = true\n"
+        "reactive_on_nam = true\n"
+        "reactive_on_nam_pedal = false\n"
+        "reactive_mix_stock = 0.45         # 0.0 .. 1.0\n"
+        "reactive_mix_custom = 0.70        # 0.0 .. 1.0\n"
+        "reactive_mix_nam = 1.00           # 0.0 .. 1.0\n"
+        "reactive_sweetener_mix = 0.00     # 0.0 .. 0.30 (Case 3 sweetener when NAM has reactive load)\n"
+        "reactive_cab_freq_hz = 0.0        # 0.0 = auto, or 65.0 .. 140.0 Hz\n"
+        "reactive_cab_peak = 0.65          # 0.0 .. 1.0\n"
+        "reactive_inductance = 0.50        # 0.0 .. 1.0\n"
+        "reactive_damping = -1.0           # -1.0 = auto, or 0.0 .. 1.0\n"
+        "reactive_thump_dyn = -1.0         # -1.0 = auto, or 0.0 .. 1.0\n"
+        "reactive_transformer_sat = 0.35   # 0.0 .. 1.0\n"
+        "reactive_nfb_presence_scale = 0.35\n"
+        "reactive_nfb_depth_scale = 0.35\n"
         "\n"
         "# Stock Amp -> Reactive Tube Power Amp + NFB Speaker Impedance\n"
         "poweramp_enable = true\n"
@@ -3612,6 +3743,275 @@ void apply_poweramp_post_stage(void* this_, const uint8_t* self, int32_t amp_typ
     pa.ch[ch].process_block(output[ch], numFrames, topo, cfg.poweramp_intensity,
                             cfg.poweramp_sag, cfg.poweramp_nfb_depth, pres01, res01, fs);
   }
+}
+
+struct ReactiveLoadSlot
+{
+  dsp::ReactiveLoadSimulator sim{};
+  float prepared_fs = 0.0f;
+
+  void reset()
+  {
+    sim.reset();
+    prepared_fs = 0.0f;
+  }
+};
+
+hr_dsp::InstancePool<ReactiveLoadSlot, 32>& reactive_load_pool()
+{
+  static hr_dsp::InstancePool<ReactiveLoadSlot, 32> pool;
+  return pool;
+}
+
+ReactiveLoadSlot* find_existing_reactive_slot(void* owner_ptr)
+{
+  auto& pool = reactive_load_pool();
+  for (size_t i = 0; i < 32; ++i)
+  {
+    if (pool.slots[i].owner.load(std::memory_order_acquire) == owner_ptr)
+      return &pool.slots[i].state;
+  }
+  return nullptr;
+}
+
+dsp::CabinetPresetId resolve_cab_preset(int32_t preset_override, int32_t amp_type, AmpStageRoute route)
+{
+  if (preset_override >= 0 && preset_override < static_cast<int32_t>(dsp::CabinetPresetId::Count))
+    return static_cast<dsp::CabinetPresetId>(preset_override);
+
+  if (route == AmpStageRoute::NamAmp || route == AmpStageRoute::NamPedal)
+    return dsp::CabinetPresetId::Cab4x12ClosedV30;
+
+  if (route == AmpStageRoute::Custom)
+  {
+    if (amp_type == 54 || amp_type == 56)
+      return dsp::CabinetPresetId::Cab2x12OpenBackCombo;
+    if (amp_type == 57)
+      return dsp::CabinetPresetId::Cab1x12ThielePorted;
+    return dsp::CabinetPresetId::Cab4x12ClosedV30;
+  }
+
+  switch (hr_dsp::poweramp_topology_for_amp_type(amp_type))
+  {
+    case hr_dsp::PA_MODERN_6L6:
+      return dsp::CabinetPresetId::Cab4x12ClosedV30;
+    case hr_dsp::PA_BRITISH_EL34:
+      return dsp::CabinetPresetId::Cab4x12Greenback;
+    case hr_dsp::PA_CLEAN_6L6:
+    case hr_dsp::PA_CLASS_A_EL84:
+      return dsp::CabinetPresetId::Cab2x12OpenBackCombo;
+    case hr_dsp::PA_KT88_HIGH:
+      return dsp::CabinetPresetId::Cab1x12ThielePorted;
+    default:
+      return dsp::CabinetPresetId::Cab4x12ClosedV30;
+  }
+}
+
+float default_damping_for_route(int32_t amp_type, AmpStageRoute route, int32_t topo_override)
+{
+  hr_dsp::PowerAmpTopology topo = hr_dsp::PA_BRITISH_EL34;
+  if (topo_override >= 0 && topo_override < hr_dsp::PA_COUNT)
+  {
+    topo = static_cast<hr_dsp::PowerAmpTopology>(topo_override);
+  }
+  else if (route == AmpStageRoute::Stock)
+  {
+    topo = hr_dsp::poweramp_topology_for_amp_type(amp_type);
+  }
+  else if (route == AmpStageRoute::Custom)
+  {
+    if (amp_type == 54 || amp_type == 56 || amp_type == 57)
+      topo = hr_dsp::PA_CLEAN_6L6;
+    else if (amp_type == 61 || amp_type == 62)
+      topo = hr_dsp::PA_MODERN_6L6;
+    else
+      topo = hr_dsp::PA_BRITISH_EL34;
+  }
+  else
+  {
+    return 0.40f;
+  }
+
+  switch (topo)
+  {
+    case hr_dsp::PA_CLASS_A_EL84:
+      return 0.15f;
+    case hr_dsp::PA_BRITISH_EL34:
+      return 0.38f;
+    case hr_dsp::PA_MODERN_6L6:
+      return 0.42f;
+    case hr_dsp::PA_CLEAN_6L6:
+      return 0.45f;
+    case hr_dsp::PA_KT88_HIGH:
+      return 0.55f;
+    default:
+      return 0.40f;
+  }
+}
+
+void process_reactive_block(dsp::ReactiveLoadSimulator& sim, float** output,
+                            uint32_t numChannels, int32_t numFrames)
+{
+  if (numChannels == 1)
+  {
+    if (output[0])
+      sim.processBlock(output[0], numFrames);
+  }
+  else
+  {
+    sim.processBlockStereo(output[0], output[1], numFrames);
+  }
+}
+
+void apply_amp_output_stage(void* this_, const uint8_t* self, int32_t amp_type, int32_t amp_type_b,
+                            float** output, uint32_t numChannels, int32_t numFrames,
+                            const hr_dsp::DspEnhanceConfig& cfg, AmpStageRoute route,
+                            float pres01, float depth01,
+                            const dsp::NamImpedanceProfile* nam_profile)
+{
+  if (!this_ || !output || numFrames <= 0 || numChannels == 0)
+    return;
+  if (numChannels > kMaxChannels)
+    numChannels = kMaxChannels;
+  if (numChannels >= 2 && output[0] == output[1])
+    numChannels = 1;
+
+  if (self != nullptr && route != AmpStageRoute::NamPedal && *(self + 0x95a5) != 0)
+  {
+    auto& pa_pool = hr_dsp::poweramp_pool();
+    for (size_t i = 0; i < 32; ++i)
+    {
+      if (pa_pool.slots[i].owner.load(std::memory_order_acquire) == this_)
+      {
+        pa_pool.slots[i].state.reset();
+        break;
+      }
+    }
+    if (auto* existing = find_existing_reactive_slot(this_))
+      existing->reset();
+    return;
+  }
+
+  if (!cfg.master_enable)
+  {
+    if (auto* existing = find_existing_reactive_slot(this_))
+    {
+      existing->sim.setBypass(true);
+      process_reactive_block(existing->sim, output, numChannels, numFrames);
+    }
+    return;
+  }
+
+  const int32_t mode = cfg.reactive_load_mode;
+  if (mode == hr_dsp::RL_LEGACY)
+  {
+    if (self != nullptr && (route == AmpStageRoute::Stock || route == AmpStageRoute::NamAmp))
+      apply_poweramp_post_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg,
+                                route == AmpStageRoute::NamAmp);
+
+    if (auto* existing = find_existing_reactive_slot(this_))
+    {
+      existing->sim.setBypass(true);
+      process_reactive_block(existing->sim, output, numChannels, numFrames);
+    }
+    return;
+  }
+
+  if (mode == hr_dsp::RL_HYBRID && self != nullptr)
+  {
+    if (route == AmpStageRoute::Stock || (route == AmpStageRoute::NamAmp && cfg.poweramp_on_nam))
+    {
+      hr_dsp::DspEnhanceConfig cfg_pa = cfg;
+      cfg_pa.poweramp_nfb_depth = 0.0f; // Avoid static NFB resonance double-boost with ZDF-SVF
+      apply_poweramp_post_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg_pa,
+                                route == AmpStageRoute::NamAmp);
+    }
+  }
+
+  bool route_enabled = false;
+  switch (route)
+  {
+    case AmpStageRoute::Stock:
+      route_enabled = cfg.reactive_on_stock;
+      break;
+    case AmpStageRoute::Custom:
+      route_enabled = cfg.reactive_on_custom;
+      break;
+    case AmpStageRoute::NamAmp:
+      route_enabled = cfg.reactive_on_nam;
+      break;
+    case AmpStageRoute::NamPedal:
+      route_enabled = cfg.reactive_on_nam_pedal;
+      break;
+  }
+
+  if (!route_enabled)
+  {
+    if (auto* existing = find_existing_reactive_slot(this_))
+    {
+      existing->sim.setBypass(true);
+      process_reactive_block(existing->sim, output, numChannels, numFrames);
+    }
+    return;
+  }
+
+  auto* slot = reactive_load_pool().try_get(this_);
+  if (!slot)
+    return;
+
+  const float fs = static_cast<float>(kSampleRate);
+  if (std::fabs(slot->prepared_fs - fs) > 1.0f)
+  {
+    slot->sim.prepare(fs);
+    slot->prepared_fs = fs;
+  }
+
+  const dsp::CabinetPresetId presetId = resolve_cab_preset(cfg.reactive_load_preset, amp_type, route);
+  slot->sim.setPreset(presetId, false);
+
+  dsp::ReactiveLoadSimulator::Params rp = slot->sim.getParams();
+  rp.auto_calibrate = cfg.reactive_auto_calibrate;
+  rp.cab_resonance_freq = slot->sim.getPreset().nominalF0Hz;
+  rp.cab_resonance_peak = cfg.reactive_cab_peak;
+  rp.voice_coil_inductance = cfg.reactive_inductance;
+  rp.poweramp_damping = default_damping_for_route(amp_type, route, cfg.poweramp_topo_override);
+  rp.speaker_thump_dyn = 0.35f;
+  rp.transformer_sat = cfg.reactive_transformer_sat;
+  rp.nfb_presence = std::clamp(pres01 * cfg.reactive_nfb_presence_scale, 0.0f, 1.0f);
+  rp.nfb_depth = std::clamp(depth01 * cfg.reactive_nfb_depth_scale, 0.0f, 1.0f);
+  rp.bypass = false;
+
+  if (route == AmpStageRoute::NamAmp || route == AmpStageRoute::NamPedal)
+  {
+    rp.mix = cfg.reactive_mix_nam;
+    slot->sim.setParams(rp);
+    if (cfg.reactive_auto_calibrate && nam_profile != nullptr)
+    {
+      dsp::NamLoadCalibrator::Config cal_cfg;
+      cal_cfg.case3SweetenerMix = cfg.reactive_sweetener_mix;
+      dsp::NamLoadCalibrator::applyAutoCalibration(slot->sim, *nam_profile, cal_cfg, false);
+      rp = slot->sim.getParams();
+      rp.mix = std::clamp(rp.mix * cfg.reactive_mix_nam, 0.0f, 1.0f);
+    }
+  }
+  else if (route == AmpStageRoute::Custom)
+  {
+    rp.mix = cfg.reactive_mix_custom;
+  }
+  else
+  {
+    rp.mix = cfg.reactive_mix_stock;
+  }
+
+  if (cfg.reactive_cab_freq_hz >= 65.0f)
+    rp.cab_resonance_freq = std::clamp(cfg.reactive_cab_freq_hz, 65.0f, 140.0f);
+  if (cfg.reactive_damping >= 0.0f)
+    rp.poweramp_damping = std::clamp(cfg.reactive_damping, 0.0f, 1.0f);
+  if (cfg.reactive_thump_dyn >= 0.0f)
+    rp.speaker_thump_dyn = std::clamp(cfg.reactive_thump_dyn, 0.0f, 1.0f);
+
+  slot->sim.setParams(rp);
+  process_reactive_block(slot->sim, output, numChannels, numFrames);
 }
 
 void process_cab_or_ir_post(void* this_, uint32_t param2, float** input, uint32_t numChannels,
@@ -3846,6 +4246,11 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
                                 presence_raw, bright_on);
         }
       }
+      ensure_dsp_config_watcher_started();
+      const auto cfg = dsp_config_store().load_rt();
+      const float custom_depth = is_5150_id ? gain_raw : 0.5f;
+      apply_amp_output_stage(this_, self, custom_id, amp_type_b, output, numChannels, numFrames, cfg,
+                             AmpStageRoute::Custom, presence_raw, custom_depth, nullptr);
       return;
     }
   }
@@ -3855,7 +4260,10 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     orig_amp_process()(this_, param2, input, numChannels, output, numFrames, flags, ctx);
     ensure_dsp_config_watcher_started();
     const auto cfg = dsp_config_store().load_rt();
-    apply_poweramp_post_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg, false);
+    const float stock_pres = read_amp_norm_param(self, 0x9510, 0.5f);
+    const float stock_depth = read_amp_norm_param(self, 0x9514, 0.5f);
+    apply_amp_output_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg,
+                           AmpStageRoute::Stock, stock_pres, stock_depth, nullptr);
     return;
   }
 
@@ -3992,6 +4400,8 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
       for (int i = 0; i < kMaxChannels; ++i)
         s.dsp[i] = std::move(s.pending_dsp[i]);
       s.active_index.store(pending, std::memory_order_release);
+      s.active_impedance_profile = s.pending_impedance_profile;
+      s.active_has_impedance = s.pending_has_impedance;
       s.calibrated_epoch.store(g_topology_epoch.load(std::memory_order_acquire), std::memory_order_release);
       s.force_recalibrate = false;
       s.pending_ready.store(false, std::memory_order_release);
@@ -4173,7 +4583,9 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
     cfg.poweramp_sag = std::max(cfg.poweramp_sag, 1.65f);
     cfg.poweramp_nfb_depth = std::max(cfg.poweramp_nfb_depth, 1.50f);
   }
-  apply_poweramp_post_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg, true);
+  apply_amp_output_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg,
+                         AmpStageRoute::NamAmp, presence_raw, depth_raw,
+                         s.active_has_impedance ? &s.active_impedance_profile : nullptr);
 }
 
 namespace

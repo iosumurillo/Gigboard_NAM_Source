@@ -88,6 +88,11 @@ public:
 
   /// Applies auto-calibration rules when simulator.getParams().auto_calibrate is true.
   /// Returns true if simulator parameters were updated.
+  static bool applyAutoCalibration(ReactiveLoadSimulator& simulator,
+                                   const NamImpedanceProfile& profile,
+                                   const Config& config,
+                                   bool snapImmediately = true) noexcept;
+
   bool applyAutoCalibration(ReactiveLoadSimulator& simulator,
                             const NamImpedanceProfile& profile,
                             bool snapImmediately = true) const noexcept;

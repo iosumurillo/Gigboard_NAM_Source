@@ -369,7 +369,8 @@ NamImpedanceProfile NamLoadCalibrator::analyze(float sampleRate,
 
 bool NamLoadCalibrator::applyAutoCalibration(ReactiveLoadSimulator& simulator,
                                              const NamImpedanceProfile& profile,
-                                             bool snapImmediately) const noexcept
+                                             const Config& config,
+                                             bool snapImmediately) noexcept
 {
   ReactiveLoadSimulator::Params p = simulator.getParams();
   if (!p.auto_calibrate)
@@ -378,34 +379,34 @@ bool NamLoadCalibrator::applyAutoCalibration(ReactiveLoadSimulator& simulator,
   const float deltaRes = profile.deltaResDb;
   const float deltaComp = profile.deltaCompDb;
 
-  if (deltaRes < config_.resistiveThresholdDb)
+  if (deltaRes < config.resistiveThresholdDb)
   {
     // Case 1: Resistive load or pure preamp capture (< 1.5 dB)
-    p.mix = config_.case1Mix;
-    p.poweramp_damping = config_.case1Damping;
-    p.speaker_thump_dyn = (deltaComp < config_.compThresholdDb)
-                              ? config_.case1ThumpLowComp
-                              : config_.case1ThumpHighComp;
+    p.mix = config.case1Mix;
+    p.poweramp_damping = config.case1Damping;
+    p.speaker_thump_dyn = (deltaComp < config.compThresholdDb)
+                              ? config.case1ThumpLowComp
+                              : config.case1ThumpHighComp;
   }
-  else if (deltaRes <= config_.aggressiveThresholdDb)
+  else if (deltaRes <= config.aggressiveThresholdDb)
   {
     // Case 2: Hybrid / soft reactive footprint (1.5 .. 4.5 dB)
-    const float span = std::max(config_.aggressiveThresholdDb - config_.resistiveThresholdDb, 1.0e-3f);
-    const float t = std::clamp((deltaRes - config_.resistiveThresholdDb) / span, 0.0f, 1.0f);
-    p.mix = config_.case2MixStart + t * (config_.case2MixEnd - config_.case2MixStart);
-    p.poweramp_damping = config_.case2Damping;
-    p.speaker_thump_dyn = config_.case2Thump;
-    p.cab_resonance_freq = std::clamp(profile.detectedF0Hz, config_.f0ScanLowHz, config_.f0ScanHighHz);
+    const float span = std::max(config.aggressiveThresholdDb - config.resistiveThresholdDb, 1.0e-3f);
+    const float t = std::clamp((deltaRes - config.resistiveThresholdDb) / span, 0.0f, 1.0f);
+    p.mix = config.case2MixStart + t * (config.case2MixEnd - config.case2MixStart);
+    p.poweramp_damping = config.case2Damping;
+    p.speaker_thump_dyn = config.case2Thump;
+    p.cab_resonance_freq = std::clamp(profile.detectedF0Hz, config.f0ScanLowHz, config.f0ScanHighHz);
   }
   else
   {
     // Case 3: Aggressive reactive cabinet load already imprinted (> 4.5 dB)
-    p.mix = config_.case3SweetenerMix;
-    p.poweramp_damping = config_.case3Damping;
-    p.speaker_thump_dyn = (deltaComp < config_.compThresholdDb)
-                              ? config_.case3ThumpLowComp
-                              : config_.case3ThumpHighComp;
-    p.cab_resonance_freq = std::clamp(profile.detectedF0Hz, config_.f0ScanLowHz, config_.f0ScanHighHz);
+    p.mix = config.case3SweetenerMix;
+    p.poweramp_damping = config.case3Damping;
+    p.speaker_thump_dyn = (deltaComp < config.compThresholdDb)
+                              ? config.case3ThumpLowComp
+                              : config.case3ThumpHighComp;
+    p.cab_resonance_freq = std::clamp(profile.detectedF0Hz, config.f0ScanLowHz, config.f0ScanHighHz);
   }
 
   simulator.setParams(p);
@@ -413,6 +414,13 @@ bool NamLoadCalibrator::applyAutoCalibration(ReactiveLoadSimulator& simulator,
     simulator.snapParameters();
 
   return true;
+}
+
+bool NamLoadCalibrator::applyAutoCalibration(ReactiveLoadSimulator& simulator,
+                                             const NamImpedanceProfile& profile,
+                                             bool snapImmediately) const noexcept
+{
+  return applyAutoCalibration(simulator, profile, config_, snapImmediately);
 }
 
 NamImpedanceProfile NamLoadCalibrator::calibrate(ReactiveLoadSimulator& simulator,

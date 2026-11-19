@@ -13,6 +13,13 @@
 namespace hr_dsp
 {
 
+enum ReactiveLoadMode : int32_t
+{
+  RL_LEGACY = 0,   // Classic dsp_poweramp.h static EQ + sag (no reactive load on customs)
+  RL_REACTIVE = 1, // Physical ReactiveLoadSimulator across all routes (no dsp_poweramp.h)
+  RL_HYBRID = 2    // Tube/B+ sag from dsp_poweramp.h (static NFB depth zeroed) + ReactiveLoadSimulator
+};
+
 /**
  * Runtime DSP enhancement configuration snapshot.
  * Lock-free readable from the real-time audio thread; defaults are calibrated
@@ -23,6 +30,27 @@ namespace hr_dsp
 struct DspEnhanceConfig
 {
   bool master_enable = true;
+
+  // Switchable Reactive Speaker-Amp Interaction + Offline NAM Auto-Calibrator
+  int32_t reactive_load_mode = RL_HYBRID; // RL_LEGACY | RL_REACTIVE | RL_HYBRID
+  int32_t reactive_load_preset = -1;      // -1 = auto, 0 = V30, 1 = Greenback, 2 = 2x12 Open, 3 = 1x12 Thiele
+  bool reactive_auto_calibrate = true;    // Offline NAM A2 impedance/compression auto-calibration
+  bool reactive_on_stock = true;
+  bool reactive_on_custom = true;
+  bool reactive_on_nam = true;
+  bool reactive_on_nam_pedal = false;
+  float reactive_mix_stock = 0.45f;          // 0.0..1.0 (moderate default on stock amps)
+  float reactive_mix_custom = 0.70f;         // 0.0..1.0 (customs lack cab load natively)
+  float reactive_mix_nam = 1.00f;            // 0.0..1.0 scaling applied on calibrated NAM mix
+  float reactive_sweetener_mix = 0.00f;      // 0.0..0.30 Case 3 sweetener mix when NAM already has reactive load
+  float reactive_cab_freq_hz = 0.0f;         // 0.0 = auto/preset/NAM, or 65.0..140.0 Hz manual override
+  float reactive_cab_peak = 0.65f;           // 0.0..1.0
+  float reactive_inductance = 0.50f;         // 0.0..1.0
+  float reactive_damping = -1.0f;            // -1.0 = auto, or 0.0..1.0 manual override
+  float reactive_thump_dyn = -1.0f;          // -1.0 = auto, or 0.0..1.0 manual override
+  float reactive_transformer_sat = 0.35f;    // 0.0..1.0 1/f-weighted OT core soft saturation
+  float reactive_nfb_presence_scale = 0.35f; // 0.0..1.0 amp UI Presence coupling into NFB loop
+  float reactive_nfb_depth_scale = 0.35f;    // 0.0..1.0 amp UI Depth/Resonance coupling into NFB loop
 
   // Stock Amp -> Tube Power Amp + Reactive Speaker Impedance + NFB
   bool poweramp_enable = true;
@@ -125,10 +153,37 @@ inline int32_t parse_topo_val(const char* s, size_t len, int32_t fallback)
   return static_cast<int32_t>(std::lround(f));
 }
 
+inline int32_t parse_reactive_mode_val(const char* s, size_t len, int32_t fallback)
+{
+  if (eq_icase(s, len, "legacy") || eq_icase(s, len, "off") || eq_icase(s, len, "0"))
+    return RL_LEGACY;
+  if (eq_icase(s, len, "reactive") || eq_icase(s, len, "1"))
+    return RL_REACTIVE;
+  if (eq_icase(s, len, "hybrid") || eq_icase(s, len, "2"))
+    return RL_HYBRID;
+  return fallback;
+}
+
+inline int32_t parse_reactive_preset_val(const char* s, size_t len, int32_t fallback)
+{
+  if (eq_icase(s, len, "auto") || eq_icase(s, len, "-1"))
+    return -1;
+  if (eq_icase(s, len, "v30") || eq_icase(s, len, "4x12_v30") || eq_icase(s, len, "0"))
+    return 0;
+  if (eq_icase(s, len, "greenback") || eq_icase(s, len, "4x12_gb") || eq_icase(s, len, "1"))
+    return 1;
+  if (eq_icase(s, len, "open") || eq_icase(s, len, "2x12") || eq_icase(s, len, "open_2x12") || eq_icase(s, len, "2"))
+    return 2;
+  if (eq_icase(s, len, "thiele") || eq_icase(s, len, "1x12") || eq_icase(s, len, "thiele_1x12") || eq_icase(s, len, "3"))
+    return 3;
+  return fallback;
+}
+
 inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
 {
   if (eq_icase(val, vlen, "off") || eq_icase(val, vlen, "stock"))
   {
+    cfg.reactive_load_mode = RL_LEGACY;
     cfg.poweramp_enable = false;
     cfg.cab_breakup = 0.0f;
     cfg.cab_er_mix = 0.0f;
@@ -137,6 +192,11 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
   }
   else if (eq_icase(val, vlen, "subtle"))
   {
+    cfg.reactive_load_mode = RL_HYBRID;
+    cfg.reactive_mix_stock = 0.30f;
+    cfg.reactive_mix_custom = 0.45f;
+    cfg.reactive_mix_nam = 0.85f;
+    cfg.reactive_transformer_sat = 0.20f;
     cfg.poweramp_enable = true;
     cfg.poweramp_intensity = 0.45f;
     cfg.poweramp_sag = 0.40f;
@@ -148,6 +208,11 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
   }
   else if (eq_icase(val, vlen, "studio"))
   {
+    cfg.reactive_load_mode = RL_HYBRID;
+    cfg.reactive_mix_stock = 0.45f;
+    cfg.reactive_mix_custom = 0.70f;
+    cfg.reactive_mix_nam = 1.00f;
+    cfg.reactive_transformer_sat = 0.35f;
     cfg.poweramp_enable = true;
     cfg.poweramp_intensity = 0.72f;
     cfg.poweramp_sag = 0.60f;
@@ -159,6 +224,11 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
   }
   else if (eq_icase(val, vlen, "cranked") || eq_icase(val, vlen, "live"))
   {
+    cfg.reactive_load_mode = RL_HYBRID;
+    cfg.reactive_mix_stock = 0.65f;
+    cfg.reactive_mix_custom = 0.90f;
+    cfg.reactive_mix_nam = 1.00f;
+    cfg.reactive_transformer_sat = 0.55f;
     cfg.poweramp_enable = true;
     cfg.poweramp_intensity = 1.05f;
     cfg.poweramp_sag = 0.90f;
@@ -203,6 +273,16 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
     cfg.poweramp_topo_override = detail::parse_topo_val(val, vlen, cfg.poweramp_topo_override);
     return;
   }
+  if (detail::eq_icase(key, klen, "reactive_load_mode"))
+  {
+    cfg.reactive_load_mode = detail::parse_reactive_mode_val(val, vlen, cfg.reactive_load_mode);
+    return;
+  }
+  if (detail::eq_icase(key, klen, "reactive_load_preset"))
+  {
+    cfg.reactive_load_preset = detail::parse_reactive_preset_val(val, vlen, cfg.reactive_load_preset);
+    return;
+  }
 
   struct BoolBinding
   {
@@ -212,6 +292,11 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
   static constexpr BoolBinding kBools[] = {
       {"enable", &DspEnhanceConfig::master_enable},
       {"master_enable", &DspEnhanceConfig::master_enable},
+      {"reactive_auto_calibrate", &DspEnhanceConfig::reactive_auto_calibrate},
+      {"reactive_on_stock", &DspEnhanceConfig::reactive_on_stock},
+      {"reactive_on_custom", &DspEnhanceConfig::reactive_on_custom},
+      {"reactive_on_nam", &DspEnhanceConfig::reactive_on_nam},
+      {"reactive_on_nam_pedal", &DspEnhanceConfig::reactive_on_nam_pedal},
       {"poweramp_enable", &DspEnhanceConfig::poweramp_enable},
       {"poweramp_on_nam", &DspEnhanceConfig::poweramp_on_nam},
       {"cab_enable", &DspEnhanceConfig::cab_enable},
@@ -236,6 +321,18 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
     float hi;
   };
   static constexpr FloatBinding kFloats[] = {
+      {"reactive_mix_stock", &DspEnhanceConfig::reactive_mix_stock, 0.0f, 1.0f},
+      {"reactive_mix_custom", &DspEnhanceConfig::reactive_mix_custom, 0.0f, 1.0f},
+      {"reactive_mix_nam", &DspEnhanceConfig::reactive_mix_nam, 0.0f, 1.0f},
+      {"reactive_sweetener_mix", &DspEnhanceConfig::reactive_sweetener_mix, 0.0f, 0.30f},
+      {"reactive_cab_freq_hz", &DspEnhanceConfig::reactive_cab_freq_hz, 0.0f, 140.0f},
+      {"reactive_cab_peak", &DspEnhanceConfig::reactive_cab_peak, 0.0f, 1.0f},
+      {"reactive_inductance", &DspEnhanceConfig::reactive_inductance, 0.0f, 1.0f},
+      {"reactive_damping", &DspEnhanceConfig::reactive_damping, -1.0f, 1.0f},
+      {"reactive_thump_dyn", &DspEnhanceConfig::reactive_thump_dyn, -1.0f, 1.0f},
+      {"reactive_transformer_sat", &DspEnhanceConfig::reactive_transformer_sat, 0.0f, 1.0f},
+      {"reactive_nfb_presence_scale", &DspEnhanceConfig::reactive_nfb_presence_scale, 0.0f, 1.0f},
+      {"reactive_nfb_depth_scale", &DspEnhanceConfig::reactive_nfb_depth_scale, 0.0f, 1.0f},
       {"poweramp_intensity", &DspEnhanceConfig::poweramp_intensity, 0.0f, 1.5f},
       {"poweramp_sag", &DspEnhanceConfig::poweramp_sag, 0.0f, 1.5f},
       {"poweramp_nfb_depth", &DspEnhanceConfig::poweramp_nfb_depth, 0.0f, 1.5f},

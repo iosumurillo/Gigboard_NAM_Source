@@ -225,6 +225,8 @@ target_link_libraries(nam_gui_core PUBLIC ${E2FSPROGS_LIBRARIES})
 # trusts a possibly-stale/missing checked-in binary.
 file(GLOB NAM_HOOK_SOURCES
   ${CMAKE_SOURCE_DIR}/patch/nam_hook.cpp
+  ${CMAKE_SOURCE_DIR}/patch/ReactiveLoadSimulator.cpp
+  ${CMAKE_SOURCE_DIR}/patch/NamLoadCalibrator.cpp
   ${CMAKE_SOURCE_DIR}/patch/nam_preload.cpp
   ${CMAKE_SOURCE_DIR}/patch/*.h
   ${CMAKE_SOURCE_DIR}/patch/trampoline_gonk.S
