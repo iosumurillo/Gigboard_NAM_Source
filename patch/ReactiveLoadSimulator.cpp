@@ -143,7 +143,12 @@ void ReactiveLoadSimulator::setPreset(CabinetPresetId presetId, bool applyPreset
 {
   const auto idx = static_cast<std::uint32_t>(presetId);
   const auto maxCount = static_cast<std::uint32_t>(CabinetPresetId::Count);
-  presetId_ = (idx < maxCount) ? presetId : CabinetPresetId::Cab4x12ClosedV30;
+  const CabinetPresetId resolvedId = (idx < maxCount) ? presetId : CabinetPresetId::Cab4x12ClosedV30;
+
+  if (!applyPresetDefaults && resolvedId == presetId_)
+    return;
+
+  presetId_ = resolvedId;
 
   if (applyPresetDefaults)
   {

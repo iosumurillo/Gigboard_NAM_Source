@@ -3967,7 +3967,8 @@ void apply_amp_output_stage(void* this_, const uint8_t* self, int32_t amp_type, 
   }
 
   const dsp::CabinetPresetId presetId = resolve_cab_preset(cfg.reactive_load_preset, amp_type, route);
-  slot->sim.setPreset(presetId, false);
+  if (slot->sim.getPresetId() != presetId)
+    slot->sim.setPreset(presetId, false);
 
   dsp::ReactiveLoadSimulator::Params rp = slot->sim.getParams();
   rp.auto_calibrate = cfg.reactive_auto_calibrate;
