@@ -1080,7 +1080,7 @@ struct MesaTripleCrownDSP
     update_filters(channel, bright, bass, mid, treble, presence);
 
     const float master_drive = amp_master_drive(master, 0.65f, 1.48f);
-    const float ch_out_trim = (channel == 1) ? 0.88f : (channel == 2) ? 0.64f : 0.78f;
+    const float ch_out_trim = (channel == 1) ? 0.88f : 0.64f;
     const float out_level = amp_block_volume_taper(level, ch_out_trim);
 
     const float kV1Atk = alpha_from_sec(0.0005f, kOsFs);
@@ -1122,13 +1122,13 @@ struct MesaTripleCrownDSP
         }
         else
         {
-          const float g1 = (1.10f + 11.50f * gain) * (bright ? 1.28f : 1.0f);
+          const float g1 = (2.10f + 18.50f * gain) * (bright ? 1.28f : 1.0f);
           sig = triode_stage(sig, g1, 0.12f, v1_env, kV1Atk, kV1Rel);
           sig = inter1_hpf.tick(sig);
-          sig = asym_tanh((1.65f + 1.85f * gain) * sig, 0.14f);
+          sig = asym_tanh((2.20f + 3.00f * gain) * sig, 0.16f);
           sig = inter2_hpf.tick(sig);
-          sig = triode_stage(sig, 1.50f + 3.30f * gain, 0.34f, v2_env, kV1Atk, kV1Rel);
-          sig = asym_tanh(1.75f * sig, -0.06f);
+          sig = triode_stage(sig, 2.10f + 4.70f * gain, 0.36f, v2_env, kV1Atk, kV1Rel);
+          sig = asym_tanh((2.05f + 0.85f * gain) * sig, -0.08f);
         }
 
         const float p_abs = std::fabs(sig);
@@ -1153,11 +1153,11 @@ struct MesaTripleCrownDSP
       out_comp_env = (abs_y > out_comp_env)
                          ? (kOutCompAtk * abs_y + (1.0f - kOutCompAtk) * out_comp_env)
                          : (kOutCompRel * abs_y + (1.0f - kOutCompRel) * out_comp_env);
-      const float comp_thresh = (channel == 3) ? 0.48f : 0.50f;
+      const float comp_thresh = (channel == 3) ? 0.58f : 0.50f;
       if (out_comp_env > comp_thresh)
       {
         const float over = out_comp_env - comp_thresh;
-        const float ratio_k = (channel == 3) ? 3.2f : 2.0f;
+        const float ratio_k = 2.0f;
         const float target_env = comp_thresh + over / (1.0f + ratio_k * std::min(1.0f, over * 2.5f));
         y *= target_env / (out_comp_env + 1e-6f);
       }
@@ -1850,8 +1850,8 @@ struct IreneCleanDSP
 
     const float pre_gain = 0.62f + gain * 2.10f;
     const float k2_even = 0.110f + gain * 0.120f;
-    const float master_drive = amp_master_drive(master, 0.52f, 1.24f);
-    const float out_level = amp_block_volume_taper(level, 2.75f);
+    const float master_drive = amp_master_drive(master, 0.52f, 1.05f);
+    const float out_level = amp_block_volume_taper(level, 2.85f);
 
     for (int i = 0; i < n; ++i)
     {
@@ -1860,8 +1860,8 @@ struct IreneCleanDSP
       // High-pass subsonic before leveling so bass thuds never duck sustain
       x = pre_hpf.tick(x);
 
-      // Gentle studio optical sustain (35 ms attack preserves pick transient, 220 ms release, 1.75:1 ratio, +5/-4.5 dB cap, 55% parallel mix)
-      x = sustain_engine.tick_optical(x, 0.035f, 0.220f, 0.085f, 0.0040f, 1.75f, 5.0f, 4.5f, 0.55f);
+      // Subtle touch optical leveling (55 ms attack, 1.22:1 ratio, 15% parallel mix) to preserve clean dynamics
+      x = sustain_engine.tick_optical(x, 0.055f, 0.260f, 0.085f, 0.0040f, 1.22f, 1.5f, 1.5f, 0.15f);
 
       // IRENE signature sculpting (full 0..18 kHz open air, ZERO 6 kHz silk cut)
       x = pre_low_body.tick(x);
@@ -1883,11 +1883,11 @@ struct IreneCleanDSP
         sig = sig + k2_even * (sq - dc_est);
         sig = std::tanh(sig * 0.18f) / 0.18f;
 
-        // 100W 6L6GC/KT66 power stage
+        // 100W 6L6GC/KT66 power stage with generous clean headroom
         const float abs_p = std::fabs(sig * master_drive);
         pwr_sag_env = (abs_p > pwr_sag_env) ? (pwr_atk * abs_p + (1.0f - pwr_atk) * pwr_sag_env)
                                             : (pwr_rel * abs_p + (1.0f - pwr_rel) * pwr_sag_env);
-        const float rail = 1.0f / (1.0f + 0.12f * std::min(1.5f, pwr_sag_env));
+        const float rail = 1.0f / (1.0f + 0.04f * std::min(1.5f, pwr_sag_env));
         float pwr = rail * asym_tanh((sig * master_drive) / rail, 0.015f);
         os_out = os2x.downsample_tick(pwr);
       }
@@ -2091,6 +2091,9 @@ struct Pv5150DSP
   Filter2 bright_shelf;
   Filter2 inter_hpf;
   Filter2 inter_fizz;
+  Filter2 lead_mid_bark;
+  Filter2 lead_lowmid_punch;
+  Filter2 post_sub_hpf;
   Filter2 nfb_resonance;
   GuitarToneStack4 tone_stack;
 
@@ -2114,6 +2117,9 @@ struct Pv5150DSP
     bright_shelf.reset();
     inter_hpf.reset();
     inter_fizz.reset();
+    lead_mid_bark.reset();
+    lead_lowmid_punch.reset();
+    post_sub_hpf.reset();
     nfb_resonance.reset();
     tone_stack.reset();
     v1_env = v2_env = v3_env = v4_env = pwr_sag_env = 0.0f;
@@ -2129,10 +2135,13 @@ struct Pv5150DSP
     {
       reset();
       last_is_lead = is_lead;
-      inter_hpf.set_hpf(kDspOsFs, is_lead ? 112.0f : 72.0f, 0.707f);
-      // Gentle anti-fizz control above 5.2 kHz inside lead loop while keeping >14 kHz openness
-      inter_fizz.set_high_shelf(kDspOsFs, 5400.0f, is_lead ? -3.2f : -1.2f, 0.75f);
-      pre_mid_push.set_peaking(kDspOsFs, is_lead ? 1050.0f : 820.0f, 0.90f, is_lead ? 2.4f : 1.0f);
+      inter_hpf.set_hpf(kDspOsFs, is_lead ? 142.0f : 72.0f, 0.707f);
+      // Open Lead loop top-end while taming ultrasonic grain above 6.6 kHz
+      inter_fizz.set_high_shelf(kDspOsFs, is_lead ? 6600.0f : 5400.0f, is_lead ? -1.6f : -1.2f, 0.75f);
+      pre_mid_push.set_peaking(kDspOsFs, is_lead ? 1320.0f : 820.0f, is_lead ? 0.95f : 0.90f, is_lead ? 3.4f : 1.0f);
+      lead_mid_bark.set_peaking(kDspBaseFs, 1480.0f, 1.05f, is_lead ? 3.0f : 0.0f);
+      lead_lowmid_punch.set_peaking(kDspBaseFs, 190.0f, 0.95f, is_lead ? 1.8f : 0.0f);
+      post_sub_hpf.set_hpf(kDspBaseFs, is_lead ? 62.0f : 42.0f, 0.707f);
       initialized = true;
     }
 
@@ -2200,16 +2209,18 @@ struct Pv5150DSP
     const float pwr_atk   = alpha_from_sec(0.014f, kDspOsFs);
     const float pwr_rel   = alpha_from_sec(0.130f, kDspOsFs);
 
-    // Preamp drive staging
-    const float g1 = is_lead ? (1.15f + pre_gain * 3.10f) : (0.62f + pre_gain * 2.25f);
-    const float g2 = is_lead ? (1.40f + pre_gain * 4.40f) : (0.78f + pre_gain * 2.65f);
-    const float g3 = is_lead ? (1.55f + pre_gain * 3.85f) : (0.85f + pre_gain * 2.15f);
-    const float g4 = is_lead ? (1.25f + pre_gain * 2.40f) : 1.0f;
+    // Preamp drive staging: authentic high-gain 5-stage Block Letter Lead cascade vs Rhythm
+    const float g1 = is_lead ? (2.40f + pre_gain * 11.60f) : (0.62f + pre_gain * 2.25f);
+    const float g2 = is_lead ? (2.30f + pre_gain * 7.20f)  : (0.78f + pre_gain * 2.65f);
+    const float g3 = is_lead ? (2.20f + pre_gain * 5.60f)  : (0.85f + pre_gain * 2.15f);
+    const float g4 = is_lead ? (1.85f + pre_gain * 3.80f)  : 1.0f;
 
     // Post knob controls both clean output level (0%..70% headroom) and 4x6L6GC power saturation (70%..100%)
     const float post_pwr_push = std::clamp((post - 0.70f) / 0.30f, 0.0f, 1.0f);
     const float master_drive = amp_master_drive(post, 0.74f, 1.92f) + 0.25f * post_pwr_push;
-    const float out_trim = amp_block_volume_taper(post, is_lead ? 0.56f : 0.64f) * (1.0f / (1.0f + 0.35f * pre_gain));
+    const float out_trim = is_lead
+                               ? amp_block_volume_taper(post, 0.34f)
+                               : amp_block_volume_taper(post, 0.64f) * (1.0f / (1.0f + 0.35f * pre_gain));
 
     for (int i = 0; i < n; ++i)
     {
@@ -2234,27 +2245,32 @@ struct Pv5150DSP
         }
         else
         {
-          // Lead Channel: 5-stage cascade with iconic V2B 39k cold-clipper asymmetry
+          // Lead Channel: 5-stage cascade with iconic V2B 39k cold-clipper asymmetry & biting upper-mid drive
           float s1 = triode_stage(pre, g1, 0.08f, v1_env, fast_atk, fast_rel);
           float tight = inter_hpf.tick(s1);
-          float s2 = triode_stage(tight, g2, 0.12f, v2_env, fast_atk, fast_rel);
+          float s2 = triode_stage(tight, g2, 0.14f, v2_env, fast_atk, fast_rel);
           // V2B 39k cold clipper: strong asymmetric bias shifts positive half cleanly
-          float s3 = triode_stage(s2, g3, 0.42f, v3_env, fast_atk, fast_rel);
-          float s4 = triode_stage(inter_fizz.tick(s3), g4, 0.16f, v4_env, bloom_atk, bloom_rel);
-          stage_out = std::tanh(s4 * 0.92f) / 0.92f;
+          float s3 = triode_stage(s2, g3, 0.52f, v3_env, fast_atk, fast_rel);
+          float s4 = triode_stage(inter_fizz.tick(s3), g4, -0.18f, v4_env, bloom_atk, bloom_rel);
+          stage_out = asym_tanh((1.65f + 0.85f * pre_gain) * s4, 0.10f);
         }
 
-        // 4x6L6GC Push-Pull Power Stage with subtle bias/crossover character + rail sag
+        // 4x6L6GC Push-Pull Power Stage with subtle bias/crossover character + stiffer Lead supply
         const float drv_in = stage_out * master_drive;
         const float abs_p = std::fabs(drv_in);
         pwr_sag_env = (abs_p > pwr_sag_env) ? (pwr_atk * abs_p + (1.0f - pwr_atk) * pwr_sag_env)
                                             : (pwr_rel * abs_p + (1.0f - pwr_rel) * pwr_sag_env);
-        const float rail = 1.0f / (1.0f + 0.11f * std::min(1.5f, pwr_sag_env));
-        float pwr = rail * asym_tanh(drv_in / rail, 0.045f / rail);
+        const float sag_k = is_lead ? 0.065f : 0.11f;
+        const float rail = 1.0f / (1.0f + sag_k * std::min(1.5f, pwr_sag_env));
+        const float pwr_bias = (is_lead ? 0.055f : 0.045f) / rail;
+        float pwr = rail * asym_tanh(drv_in / rail, pwr_bias);
         os_out = os2x.downsample_tick(pwr);
       }
 
-      float y = nfb_resonance.tick(os_out);
+      float y = post_sub_hpf.tick(os_out);
+      y = nfb_resonance.tick(y);
+      y = lead_lowmid_punch.tick(y);
+      y = lead_mid_bark.tick(y);
       y = tone_stack.tick(y) * out_trim;
       if (!std::isfinite(y))
         y = 0.0f;
@@ -3552,6 +3568,7 @@ namespace
 {
 
 constexpr const char* kPersistentDspCfgPath = "/media/az01-internal/Evil/dsp_enhance.cfg";
+constexpr const char* kUsbDspCfgPath = "/media/az01-internal/Evil/usb_mnt/dsp_enhance.cfg";
 constexpr const char* kFallbackDspCfgPath = "/usr/Evil/dsp_enhance.cfg";
 
 hr_dsp::ConfigStore& dsp_config_store()
@@ -3567,11 +3584,27 @@ hr_dsp::DspEnhanceConfig load_rt_dsp_config()
 
 std::atomic<bool> g_dsp_cfg_watcher_started{false};
 
+bool parent_dir_writable(const char* path)
+{
+  if (!path || !*path)
+    return false;
+  const char* slash = std::strrchr(path, '/');
+  if (!slash || slash == path)
+    return false;
+  char dir[256];
+  const size_t len = static_cast<size_t>(slash - path);
+  if (len == 0 || len >= sizeof(dir))
+    return false;
+  std::memcpy(dir, path, len);
+  dir[len] = '\0';
+  return ::access(dir, W_OK) == 0;
+}
+
 void write_default_cfg_if_missing(const char* path)
 {
   if (!path || ::access(path, F_OK) == 0)
     return;
-  if (::access("/media/az01-internal/Evil", W_OK) != 0)
+  if (!parent_dir_writable(path))
     return;
   if (std::FILE* fp = std::fopen(path, "w"))
   {
@@ -3646,9 +3679,13 @@ void reload_dsp_config_once(bool create_template_if_missing)
   else
   {
     if (create_template_if_missing)
+    {
       write_default_cfg_if_missing(kPersistentDspCfgPath);
+      write_default_cfg_if_missing(kUsbDspCfgPath);
+    }
     hr_dsp::load_config_from_path(kFallbackDspCfgPath, fresh);
     hr_dsp::load_config_from_path(kPersistentDspCfgPath, fresh);
+    hr_dsp::load_config_from_path(kUsbDspCfgPath, fresh);
   }
   dsp_config_store().store(fresh);
 }
@@ -3667,22 +3704,45 @@ void ensure_dsp_config_watcher_started()
     const char* env_init = std::getenv("HR_DSP_CONFIG_PATH");
     if (!env_init || !*env_init)
       ::usleep(1500000);
-    time_t last_mtime = 0;
-    off_t last_size = -1;
+    time_t last_p_mtime = 0;
+    off_t last_p_size = -1;
+    time_t last_u_mtime = 0;
+    off_t last_u_size = -1;
     reload_dsp_config_once(true);
     for (;;)
     {
       const char* env_path = std::getenv("HR_DSP_CONFIG_PATH");
-      const char* watch = (env_path && *env_path) ? env_path : kPersistentDspCfgPath;
-      struct stat st{};
-      if (::stat(watch, &st) == 0)
+      if (env_path && *env_path)
       {
-        if (st.st_mtime != last_mtime || st.st_size != last_size)
+        struct stat st{};
+        if (::stat(env_path, &st) == 0 && (st.st_mtime != last_p_mtime || st.st_size != last_p_size))
         {
-          last_mtime = st.st_mtime;
-          last_size = st.st_size;
+          last_p_mtime = st.st_mtime;
+          last_p_size = st.st_size;
           reload_dsp_config_once(false);
         }
+      }
+      else
+      {
+        struct stat st_p{};
+        struct stat st_u{};
+        const bool ok_p = (::stat(kPersistentDspCfgPath, &st_p) == 0);
+        const bool ok_u = (::stat(kUsbDspCfgPath, &st_u) == 0);
+        bool changed = false;
+        if (ok_p && (st_p.st_mtime != last_p_mtime || st_p.st_size != last_p_size))
+        {
+          last_p_mtime = st_p.st_mtime;
+          last_p_size = st_p.st_size;
+          changed = true;
+        }
+        if (ok_u && (st_u.st_mtime != last_u_mtime || st_u.st_size != last_u_size))
+        {
+          last_u_mtime = st_u.st_mtime;
+          last_u_size = st_u.st_size;
+          changed = true;
+        }
+        if (changed)
+          reload_dsp_config_once(false);
       }
       ::usleep(1500000);
     }
@@ -3749,11 +3809,15 @@ struct ReactiveLoadSlot
 {
   dsp::ReactiveLoadSimulator sim{};
   float prepared_fs = 0.0f;
+  int32_t last_amp_type = -1;
+  int last_route = -1;
 
   void reset()
   {
     sim.reset();
     prepared_fs = 0.0f;
+    last_amp_type = -1;
+    last_route = -1;
   }
 };
 
@@ -3960,11 +4024,18 @@ void apply_amp_output_stage(void* this_, const uint8_t* self, int32_t amp_type, 
     return;
 
   const float fs = static_cast<float>(kSampleRate);
+  const int route_int = static_cast<int>(route);
   if (std::fabs(slot->prepared_fs - fs) > 1.0f)
   {
     slot->sim.prepare(fs);
     slot->prepared_fs = fs;
   }
+  else if (slot->last_route != route_int || slot->last_amp_type != amp_type)
+  {
+    slot->sim.reset();
+  }
+  slot->last_route = route_int;
+  slot->last_amp_type = amp_type;
 
   const dsp::CabinetPresetId presetId = resolve_cab_preset(cfg.reactive_load_preset, amp_type, route);
   if (slot->sim.getPresetId() != presetId)
@@ -4167,6 +4238,8 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
       // HeadRush Evil offset 0x95a5: Bypass flag (0 == ON/Active, != 0 == Bypassed/Off)
       if (*(self + 0x95a5) != 0)
       {
+        if (auto* existing = find_existing_reactive_slot(this_))
+          existing->reset();
         for (uint32_t ch = 0; ch < numChannels; ++ch)
         {
           if (output[ch] != input[ch])
