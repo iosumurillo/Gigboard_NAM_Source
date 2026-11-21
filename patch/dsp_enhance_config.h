@@ -20,6 +20,14 @@ enum ReactiveLoadMode : int32_t
   RL_HYBRID = 2    // Tube/B+ sag from dsp_poweramp.h (static NFB depth zeroed) + ReactiveLoadSimulator
 };
 
+enum AnalogBloomMode : int32_t
+{
+  BLOOM_OFF = 0,
+  BLOOM_SUBTLE = 1,
+  BLOOM_STUDIO = 2,
+  BLOOM_LUSH = 3
+};
+
 /**
  * Runtime DSP enhancement configuration snapshot.
  * Lock-free readable from the real-time audio thread; defaults are calibrated
@@ -62,8 +70,8 @@ struct DspEnhanceConfig
 
   // Cab enhancement (breakup + short stereo early reflections + phase + delay)
   bool cab_enable = true;
-  float cab_breakup = 0.35f;   // 0.0..1.0 subtle speaker cone/coil dynamics
-  float cab_er_mix = 0.14f;    // 0.0..0.50 short stereo room early reflections mix
+  float cab_breakup = 0.22f;   // 0.0..1.0 subtle speaker cone/coil dynamics
+  float cab_er_mix = 0.06f;    // 0.0..0.50 short stereo room early reflections mix
   float cab_er_size = 1.00f;   // 0.5..1.5 spatial scaling of early reflections
   bool cab_polarity_180 = false;
   float cab_phase_deg = 0.0f;  // 0.0..180.0 continuous all-pass phase shift at pivot
@@ -72,13 +80,19 @@ struct DspEnhanceConfig
 
   // IR / IR (1024) enhancement (conservative by default to preserve external IR captures)
   bool ir_enable = true;
-  float ir_breakup = 0.18f;    // subtle coil/cone warmth unless set to 0
-  float ir_er_mix = 0.10f;     // gentle room air (set 0.0 if user uses wet studio IRs)
+  float ir_breakup = 0.12f;    // subtle coil/cone warmth unless set to 0
+  float ir_er_mix = 0.04f;     // gentle room air (set 0.0 if user uses wet studio IRs)
   float ir_er_size = 1.00f;
   bool ir_polarity_180 = false;
   float ir_phase_deg = 0.0f;   // 0.0..180.0
   float ir_phase_hz = 200.0f;  // Hz
   float ir_delay_ms = 0.0f;    // 0.0..50.0 ms
+
+  // Global Analog Bloom (2x-oversampled Harmonic Bloom + Parallel Upward Sustain + Console/Tape)
+  int32_t analog_bloom_mode = BLOOM_STUDIO; // off | subtle | studio | lush
+  float analog_harmonics = 0.48f;           // 0.0..1.0 band-limited 2f0/3f0 harmonic bloom
+  float analog_sustain = 0.40f;             // 0.0..1.0 parallel upward micro-sustain on decaying tails
+  float analog_console = 0.42f;             // 0.0..1.0 2x-oversampled console/tape output transformer
 };
 
 namespace detail
@@ -179,6 +193,49 @@ inline int32_t parse_reactive_preset_val(const char* s, size_t len, int32_t fall
   return fallback;
 }
 
+inline int32_t parse_analog_bloom_val(const char* s, size_t len, int32_t fallback)
+{
+  if (eq_icase(s, len, "off") || eq_icase(s, len, "0"))
+    return BLOOM_OFF;
+  if (eq_icase(s, len, "subtle") || eq_icase(s, len, "1"))
+    return BLOOM_SUBTLE;
+  if (eq_icase(s, len, "studio") || eq_icase(s, len, "2"))
+    return BLOOM_STUDIO;
+  if (eq_icase(s, len, "lush") || eq_icase(s, len, "3"))
+    return BLOOM_LUSH;
+  return fallback;
+}
+
+inline void apply_analog_bloom_preset(DspEnhanceConfig& cfg, int32_t mode)
+{
+  cfg.analog_bloom_mode = mode;
+  switch (mode)
+  {
+    case BLOOM_OFF:
+      cfg.analog_harmonics = 0.00f;
+      cfg.analog_sustain = 0.00f;
+      cfg.analog_console = 0.00f;
+      break;
+    case BLOOM_SUBTLE:
+      cfg.analog_harmonics = 0.28f;
+      cfg.analog_sustain = 0.22f;
+      cfg.analog_console = 0.25f;
+      break;
+    case BLOOM_LUSH:
+      cfg.analog_harmonics = 0.72f;
+      cfg.analog_sustain = 0.62f;
+      cfg.analog_console = 0.65f;
+      break;
+    case BLOOM_STUDIO:
+    default:
+      cfg.analog_bloom_mode = BLOOM_STUDIO;
+      cfg.analog_harmonics = 0.48f;
+      cfg.analog_sustain = 0.40f;
+      cfg.analog_console = 0.42f;
+      break;
+  }
+}
+
 inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
 {
   if (eq_icase(val, vlen, "off") || eq_icase(val, vlen, "stock"))
@@ -189,6 +246,7 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
     cfg.cab_er_mix = 0.0f;
     cfg.ir_breakup = 0.0f;
     cfg.ir_er_mix = 0.0f;
+    apply_analog_bloom_preset(cfg, BLOOM_OFF);
   }
   else if (eq_icase(val, vlen, "subtle"))
   {
@@ -201,10 +259,11 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
     cfg.poweramp_intensity = 0.45f;
     cfg.poweramp_sag = 0.40f;
     cfg.poweramp_nfb_depth = 0.50f;
-    cfg.cab_breakup = 0.20f;
-    cfg.cab_er_mix = 0.08f;
-    cfg.ir_breakup = 0.10f;
-    cfg.ir_er_mix = 0.06f;
+    cfg.cab_breakup = 0.14f;
+    cfg.cab_er_mix = 0.04f;
+    cfg.ir_breakup = 0.08f;
+    cfg.ir_er_mix = 0.02f;
+    apply_analog_bloom_preset(cfg, BLOOM_SUBTLE);
   }
   else if (eq_icase(val, vlen, "studio"))
   {
@@ -217,10 +276,11 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
     cfg.poweramp_intensity = 0.72f;
     cfg.poweramp_sag = 0.60f;
     cfg.poweramp_nfb_depth = 0.75f;
-    cfg.cab_breakup = 0.35f;
-    cfg.cab_er_mix = 0.14f;
-    cfg.ir_breakup = 0.18f;
-    cfg.ir_er_mix = 0.10f;
+    cfg.cab_breakup = 0.22f;
+    cfg.cab_er_mix = 0.06f;
+    cfg.ir_breakup = 0.12f;
+    cfg.ir_er_mix = 0.04f;
+    apply_analog_bloom_preset(cfg, BLOOM_STUDIO);
   }
   else if (eq_icase(val, vlen, "cranked") || eq_icase(val, vlen, "live"))
   {
@@ -233,10 +293,11 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
     cfg.poweramp_intensity = 1.05f;
     cfg.poweramp_sag = 0.90f;
     cfg.poweramp_nfb_depth = 1.00f;
-    cfg.cab_breakup = 0.55f;
-    cfg.cab_er_mix = 0.20f;
-    cfg.ir_breakup = 0.30f;
-    cfg.ir_er_mix = 0.14f;
+    cfg.cab_breakup = 0.35f;
+    cfg.cab_er_mix = 0.10f;
+    cfg.ir_breakup = 0.20f;
+    cfg.ir_er_mix = 0.06f;
+    apply_analog_bloom_preset(cfg, BLOOM_LUSH);
   }
 }
 
@@ -281,6 +342,12 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
   if (detail::eq_icase(key, klen, "reactive_load_preset"))
   {
     cfg.reactive_load_preset = detail::parse_reactive_preset_val(val, vlen, cfg.reactive_load_preset);
+    return;
+  }
+  if (detail::eq_icase(key, klen, "analog_bloom"))
+  {
+    const int32_t mode = detail::parse_analog_bloom_val(val, vlen, cfg.analog_bloom_mode);
+    detail::apply_analog_bloom_preset(cfg, mode);
     return;
   }
 
@@ -348,6 +415,9 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
       {"ir_phase_deg", &DspEnhanceConfig::ir_phase_deg, 0.0f, 180.0f},
       {"ir_phase_hz", &DspEnhanceConfig::ir_phase_hz, 40.0f, 2000.0f},
       {"ir_delay_ms", &DspEnhanceConfig::ir_delay_ms, 0.0f, 50.0f},
+      {"analog_harmonics", &DspEnhanceConfig::analog_harmonics, 0.0f, 1.0f},
+      {"analog_sustain", &DspEnhanceConfig::analog_sustain, 0.0f, 1.0f},
+      {"analog_console", &DspEnhanceConfig::analog_console, 0.0f, 1.0f},
   };
   for (const auto& f : kFloats)
   {

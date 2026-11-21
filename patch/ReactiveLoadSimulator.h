@@ -41,10 +41,10 @@ struct CabinetPreset
 };
 
 inline constexpr std::array<CabinetPreset, static_cast<std::uint32_t>(CabinetPresetId::Count)> kCabinetPresets = {{
-    {"4x12 Closed V30", 6.2f, 0.00075f, 21.0f, 42.0f, 0.0133655f, 0.000210f, 95.0f, 0.65f, 0.50f, 0.40f},
-    {"4x12 Greenback", 6.4f, 0.00085f, 19.0f, 35.0f, 0.0108178f, 0.000225f, 102.0f, 0.65f, 0.50f, 0.40f},
-    {"2x12 Open Back Combo", 6.3f, 0.00065f, 23.0f, 32.0f, 0.0150692f, 0.000250f, 82.0f, 0.65f, 0.50f, 0.40f},
-    {"1x12 Thiele Ported", 5.8f, 0.00072f, 24.5f, 38.0f, 0.0157099f, 0.000265f, 78.0f, 0.65f, 0.50f, 0.40f},
+    {"4x12 Closed V30", 6.2f, 0.00085f, 32.0f, 42.0f, 0.0133655f, 0.000210f, 95.0f, 0.65f, 0.50f, 0.40f},
+    {"4x12 Greenback", 6.4f, 0.00095f, 29.0f, 35.0f, 0.0108178f, 0.000225f, 102.0f, 0.65f, 0.50f, 0.40f},
+    {"2x12 Open Back Combo", 6.3f, 0.00075f, 34.0f, 32.0f, 0.0150692f, 0.000250f, 82.0f, 0.65f, 0.50f, 0.40f},
+    {"1x12 Thiele Ported", 5.8f, 0.00082f, 36.0f, 38.0f, 0.0157099f, 0.000265f, 78.0f, 0.65f, 0.50f, 0.40f},
 }};
 
 /**

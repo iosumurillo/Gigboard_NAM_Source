@@ -9,13 +9,16 @@ namespace hr_dsp
 struct CabEnhanceParams
 {
   bool enable = true;
-  float breakup = 0.35f;    // 0.0..1.0 speaker coil thermal compression + split-band cone breakup
-  float er_mix = 0.14f;     // 0.0..0.50 short stereo early reflections mix
+  float breakup = 0.22f;    // 0.0..1.0 speaker coil thermal compression + band-limited cone breakup
+  float er_mix = 0.06f;     // 0.0..0.50 short stereo early reflections mix
   float er_size = 1.00f;    // 0.5..1.5 room reflection time scale
   bool polarity_180 = false;// discrete 0 deg / 180 deg phase flip
   float phase_deg = 0.0f;   // 0.0..180.0 continuous all-pass phase shift at pivot
   float phase_hz = 200.0f;  // 40.0..2000.0 pivot frequency (Hz)
   float delay_ms = 0.0f;    // 0.0..50.0 sub-sample alignment delay (ms)
+  float analog_harmonics = 0.48f; // 0.0..1.0 band-limited 2x-oversampled 2f0/3f0 harmonic bloom
+  float analog_sustain = 0.40f;   // 0.0..1.0 parallel upward micro-sustain on decaying tails
+  float analog_console = 0.42f;   // 0.0..1.0 2x-oversampled console/tape output transformer
 };
 
 /**
@@ -253,19 +256,141 @@ struct AlignDelayChannel
 };
 
 /**
+ * Single-channel global Analog Bloom stage:
+ *   1. Parallel upward micro-sustain on decaying note tails (transient-preserving, noise-gated)
+ *   2. 2x-oversampled band-limited 2f0/3f0 harmonic bloom (1.1 - 5.2 kHz exciter, rolled off >6.5 kHz)
+ *   3. 2x-oversampled Console/Tape output transformer hysteresis & even/odd sheen
+ */
+struct AnalogBloomChannel
+{
+  PolyphaseHalfband2x os{};
+  BiquadTdf2 bloom_hpf{};
+  BiquadTdf2 bloom_lpf{};
+  BiquadTdf2 bloom_post_hpf{};
+  BiquadTdf2 bloom_post_lpf{};
+  DcBlocker dc_post{};
+  float env_fast = 0.0f;
+  float env_slow = 0.0f;
+  float fs_cached = 0.0f;
+
+  void reset()
+  {
+    os.reset();
+    bloom_hpf.reset();
+    bloom_lpf.reset();
+    bloom_post_hpf.reset();
+    bloom_post_lpf.reset();
+    dc_post.reset();
+    env_fast = 0.0f;
+    env_slow = 0.0f;
+    fs_cached = 0.0f;
+  }
+
+  void ensure_filters(float fs)
+  {
+    if (std::fabs(fs - fs_cached) < 1.0f)
+      return;
+    const float os_fs = fs * 2.0f;
+    bloom_hpf.set_hpf(os_fs, 1100.0f, 0.707f);
+    bloom_lpf.set_lpf(os_fs, 5200.0f, 0.707f);
+    bloom_post_hpf.set_hpf(os_fs, 800.0f, 0.707f);
+    bloom_post_lpf.set_lpf(os_fs, 6500.0f, 0.707f);
+    dc_post.init(fs, 15.0f);
+    fs_cached = fs;
+  }
+
+  void process_block(float* buf, int32_t n, float harmonics, float sustain, float console, float fs)
+  {
+    if (!buf || n <= 0)
+      return;
+    if (harmonics <= 1e-4f && sustain <= 1e-4f && console <= 1e-4f)
+      return;
+
+    const float k_harm = std::clamp(harmonics, 0.0f, 1.0f);
+    const float k_sust = std::clamp(sustain, 0.0f, 1.0f);
+    const float k_cons = std::clamp(console, 0.0f, 1.0f);
+    ensure_filters(fs);
+
+    const float fast_atk = 1.0f - std::exp(-1.0f / (0.003f * fs));
+    const float fast_rel = 1.0f - std::exp(-1.0f / (0.060f * fs));
+    const float slow_atk = 1.0f - std::exp(-1.0f / (0.050f * fs));
+    const float slow_rel = 1.0f - std::exp(-1.0f / (0.220f * fs));
+
+    for (int32_t i = 0; i < n; ++i)
+    {
+      float x = sanitize_sample(buf[i]);
+      const float ax = std::fabs(x);
+      env_fast += ((ax > env_fast) ? fast_atk : fast_rel) * (ax - env_fast);
+      env_slow += ((ax > env_slow) ? slow_atk : slow_rel) * (ax - env_slow);
+      if (std::fabs(env_fast) < 1e-24f)
+        env_fast = 0.0f;
+      if (std::fabs(env_slow) < 1e-24f)
+        env_slow = 0.0f;
+
+      if (k_sust > 1e-4f)
+      {
+        const float gate = std::clamp((env_slow - 0.00125f) / (0.0040f - 0.00125f), 0.0f, 1.0f);
+        const float tail_factor = std::clamp(env_slow / (env_fast + 1e-6f), 0.0f, 1.0f);
+        const float tail_weight = (0.08f / (env_slow + 0.08f)) * (1.0f - std::min(env_slow / 0.45f, 1.0f));
+        const float up_gain = 1.0f + k_sust * 1.40f * gate * tail_factor * tail_weight;
+        x *= up_gain;
+      }
+
+      if (k_harm > 1e-4f || k_cons > 1e-4f)
+      {
+        auto tick_os = [&](float u) -> float
+        {
+          if (k_harm > 1e-4f)
+          {
+            const float b = bloom_lpf.tick(bloom_hpf.tick(u));
+            const float b_even = (b * b) / (1.0f + 1.5f * std::fabs(b));
+            const float b_odd = fast_tanh(b * 1.45f) - b * (1.0f / 1.45f);
+            const float h = bloom_post_lpf.tick(bloom_post_hpf.tick(0.70f * b_even + 0.30f * b_odd));
+            u += k_harm * 0.28f * h;
+          }
+          if (k_cons > 1e-4f)
+          {
+            const float drive_c = 1.0f + 0.45f * k_cons;
+            const float asym_c = 0.045f * k_cons;
+            const float y_tr = (fast_tanh(u * drive_c + asym_c) - fast_tanh(asym_c)) / drive_c;
+            u += k_cons * 0.55f * (y_tr - u);
+          }
+          return u;
+        };
+
+        float os0 = 0.0f;
+        float os1 = 0.0f;
+        os.upsample(x, os0, os1);
+        const float y = dc_post.tick(os.downsample(tick_os(os0), tick_os(os1)));
+        buf[i] = clamp_unit_fast(y, 4.0f);
+      }
+      else
+      {
+        buf[i] = clamp_unit_fast(x, 4.0f);
+      }
+    }
+  }
+};
+
+/**
  * Stereo Cab / IR post-enhancement processor:
- *   1. Voice-coil thermal RMS compression & split-band cone breakup
- *   2. Short stereo Early Reflections (wood-damped, mono-compatible)
- *   3. Polarity flip (0/180 deg) + Continuous All-Pass phase alignment (0..180 deg)
- *   4. Sub-sample alignment delay (0.0..50.0 ms)
+ *   1. Voice-coil thermal RMS compression & band-limited cone breakup (360..5500 Hz)
+ *   2. Global Analog Bloom (parallel upward sustain + 2x-oversampled harmonics + console)
+ *   3. Short stereo Early Reflections (wood-damped, mono-compatible)
+ *   4. Polarity flip (0/180 deg) + Continuous All-Pass phase alignment (0..180 deg)
+ *   5. Sub-sample alignment delay (0.0..50.0 ms)
  */
 struct CabPostStage
 {
   // Stage 1: Speaker coil/cone dynamics
   BiquadTdf2 split_lp[kMaxChannels]{};
+  BiquadTdf2 cone_lp[kMaxChannels]{};
   float coil_env[kMaxChannels]{};
 
-  // Stage 2: Early reflections ring buffers (1024 samples = >21 ms @ 48 kHz)
+  // Stage 2: Global Analog Bloom
+  AnalogBloomChannel bloom_ch[kMaxChannels]{};
+
+  // Stage 3: Early reflections ring buffers (1024 samples = >21 ms @ 48 kHz)
   static constexpr size_t kErBufSize = 2048; // supports up to 96 kHz
   static constexpr size_t kErBufMask = kErBufSize - 1;
   float er_ring[kMaxChannels][kErBufSize]{};
@@ -274,7 +399,7 @@ struct CabPostStage
   BiquadTdf2 er_lpf[kMaxChannels]{};
   float er_mix_cur = 0.0f;
 
-  // Stages 3 & 4: Phase + Delay
+  // Stages 4 & 5: Phase + Delay
   PhaseAlignChannel phase_ch[kMaxChannels]{};
   AlignDelayChannel delay_ch[kMaxChannels]{};
 
@@ -286,7 +411,9 @@ struct CabPostStage
     for (size_t c = 0; c < kMaxChannels; ++c)
     {
       split_lp[c].reset();
+      cone_lp[c].reset();
       coil_env[c] = 0.0f;
+      bloom_ch[c].reset();
       std::fill(er_ring[c], er_ring[c] + kErBufSize, 0.0f);
       er_hpf[c].reset();
       er_lpf[c].reset();
@@ -306,6 +433,7 @@ struct CabPostStage
     for (size_t c = 0; c < kMaxChannels; ++c)
     {
       split_lp[c].set_lpf(fs, 360.0f, 0.707f);
+      cone_lp[c].set_lpf(fs, 5500.0f, 0.707f);
       er_hpf[c].set_hpf(fs, 135.0f, 0.707f);
       er_lpf[c].set_lpf(fs, 4800.0f, 0.707f);
     }
@@ -319,8 +447,8 @@ struct CabPostStage
     const float k = std::clamp(breakup, 0.0f, 1.0f);
     const float atk = 1.0f - std::exp(-1.0f / (0.020f * fs));
     const float rel = 1.0f - std::exp(-1.0f / (0.160f * fs));
-    const float asym = 0.055f * k;
-    const float drive = 1.0f + 0.55f * k;
+    const float asym = 0.045f * k;
+    const float drive = 1.0f + 0.25f * k;
     const float drive_inv = 1.0f / drive;
     float& env = coil_env[ch];
 
@@ -330,15 +458,17 @@ struct CabPostStage
       const float ax = std::fabs(x);
       env += ((ax > env) ? atk : rel) * (ax - env);
 
-      // Progressive thermal coil excursion compression (~0..2.2 dB)
-      const float comp = 1.0f / (1.0f + 0.30f * k * std::min(env * 1.4f, 1.5f));
+      // Light progressive thermal coil excursion compression (~0..1.1 dB)
+      const float comp = 1.0f / (1.0f + 0.14f * k * std::min(env * 1.4f, 1.5f));
       const float xc = x * comp;
 
-      // Preserve sub/low punch (<360 Hz) cleanly; gently break up mid-upper cone band
+      // Preserve low punch (<360 Hz) and air (>5.5 kHz) cleanly; shape only midrange cone band
       const float low = split_lp[ch].tick(xc);
       const float hi = xc - low;
-      const float shaped_hi = (fast_tanh(hi * drive + asym) - fast_tanh(asym)) * drive_inv;
-      buf[i] = low + hi + k * 0.75f * (shaped_hi - hi);
+      const float cone_mid = cone_lp[ch].tick(hi);
+      const float air = hi - cone_mid;
+      const float shaped_mid = (fast_tanh(cone_mid * drive + asym) - fast_tanh(asym)) * drive_inv;
+      buf[i] = low + cone_mid + k * 0.35f * (shaped_mid - cone_mid) + air;
     }
   }
 
@@ -426,7 +556,11 @@ struct CabPostStage
     for (uint32_t c = 0; c < num_ch; ++c)
     {
       if (out[c])
+      {
         process_breakup(out[c], num_frames, c, params.breakup, fs);
+        bloom_ch[c].process_block(out[c], num_frames, params.analog_harmonics, params.analog_sustain,
+                                  params.analog_console, fs);
+      }
     }
 
     if ((num_ch == 1 && out[0]) || (num_ch >= 2 && out[0] && out[1]))

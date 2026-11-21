@@ -116,74 +116,6 @@ inline PowerAmpTopology poweramp_topology_for_amp_type(int32_t amp_type)
 }
 
 /**
- * 9th-order elliptic Polyphase Halfband IIR 2x up/downsampler (Regalia/Valimaki coefficients).
- * Achieves <0.005 dB passband ripple to 20 kHz and >70 dB alias stopband rejection
- * with only 4 all-pass multiplications per direction.
- */
-struct PolyphaseHalfband2x
-{
-  struct AllPassPair
-  {
-    float s0 = 0.0f;
-    float s1 = 0.0f;
-
-    void reset() { s0 = s1 = 0.0f; }
-
-    inline float tick(float x, float c0, float c1)
-    {
-      const float y0 = c0 * (x - s0) + x0_prev;
-      x0_prev = x;
-      s0 = (std::fabs(y0) < 1e-24f) ? 0.0f : y0;
-
-      const float y1 = c1 * (s0 - s1) + x1_prev;
-      x1_prev = s0;
-      s1 = (std::fabs(y1) < 1e-24f) ? 0.0f : y1;
-      return s1;
-    }
-
-    float x0_prev = 0.0f;
-    float x1_prev = 0.0f;
-  };
-
-  static constexpr float kA0_0 = 0.0798664262f;
-  static constexpr float kA0_1 = 0.5453536511f;
-  static constexpr float kA1_0 = 0.2838293449f;
-  static constexpr float kA1_1 = 0.8344118915f;
-
-  AllPassPair up_a0, up_a1;
-  AllPassPair dn_a0, dn_a1;
-  float dn_prev_odd = 0.0f;
-
-  void reset()
-  {
-    up_a0.reset();
-    up_a0.x0_prev = up_a0.x1_prev = 0.0f;
-    up_a1.reset();
-    up_a1.x0_prev = up_a1.x1_prev = 0.0f;
-    dn_a0.reset();
-    dn_a0.x0_prev = dn_a0.x1_prev = 0.0f;
-    dn_a1.reset();
-    dn_a1.x0_prev = dn_a1.x1_prev = 0.0f;
-    dn_prev_odd = 0.0f;
-  }
-
-  inline void upsample(float x, float& os0, float& os1)
-  {
-    os0 = up_a0.tick(x, kA0_0, kA0_1);
-    os1 = up_a1.tick(x, kA1_0, kA1_1);
-  }
-
-  inline float downsample(float os0, float os1)
-  {
-    // A1 branch receives delayed odd/even phase alignment so H(z) = 0.5*(A0(z^2) + z^-1 A1(z^2))
-    const float y0 = dn_a0.tick(os0, kA0_0, kA0_1);
-    const float y1 = dn_a1.tick(dn_prev_odd, kA1_0, kA1_1);
-    dn_prev_odd = os1;
-    return 0.5f * (y0 + y1);
-  }
-};
-
-/**
  * Single-channel Reactive Tube Power Amp + Output Transformer + NFB stage.
  */
 struct PowerAmpChannel
@@ -259,7 +191,8 @@ struct PowerAmpChannel
     load_res_eq.set_peaking(os_fs, p.res_freq_hz, p.res_q, std::clamp(open_res_db, 0.0f, 3.0f));
     load_pres_eq.set_high_shelf(os_fs, p.ind_freq_hz, 0.707f, std::clamp(open_pres_db, 0.0f, 3.0f));
 
-    tx_lpf.set_lpf(os_fs, p.tx_warmth_hz, 0.65f);
+    const float tx_hz = (nfb_scale <= 1e-4f) ? std::max(p.tx_warmth_hz, 16500.0f) : p.tx_warmth_hz;
+    tx_lpf.set_lpf(os_fs, tx_hz, 0.65f);
     dc_post.init(fs, 15.0f);
 
     fs_cached = fs;

@@ -3646,8 +3646,8 @@ void write_default_cfg_if_missing(const char* path)
         "\n"
         "# Stock Cab (Cab block): Coil Breakup + Short Stereo ER + Phase + Delay\n"
         "cab_enable = true\n"
-        "cab_breakup = 0.35            # 0.0 .. 1.0\n"
-        "cab_er_mix = 0.14             # 0.0 .. 0.50\n"
+        "cab_breakup = 0.22            # 0.0 .. 1.0\n"
+        "cab_er_mix = 0.06             # 0.0 .. 0.50\n"
         "cab_er_size = 1.00            # 0.5 .. 1.5\n"
         "cab_polarity_180 = false      # false (0 deg) | true (180 deg)\n"
         "cab_phase_deg = 0.0           # 0.0 .. 180.0 continuous All-Pass phase rotation\n"
@@ -3656,13 +3656,19 @@ void write_default_cfg_if_missing(const char* path)
         "\n"
         "# IR / IR (1024) Loader Enhancement\n"
         "ir_enable = true\n"
-        "ir_breakup = 0.18             # 0.0 .. 1.0\n"
-        "ir_er_mix = 0.10              # 0.0 .. 0.50\n"
+        "ir_breakup = 0.12             # 0.0 .. 1.0\n"
+        "ir_er_mix = 0.04              # 0.0 .. 0.50\n"
         "ir_er_size = 1.00             # 0.5 .. 1.5\n"
         "ir_polarity_180 = false\n"
         "ir_phase_deg = 0.0            # 0.0 .. 180.0\n"
         "ir_phase_hz = 200.0\n"
-        "ir_delay_ms = 0.0             # 0.0 .. 50.0 ms\n",
+        "ir_delay_ms = 0.0             # 0.0 .. 50.0 ms\n"
+        "\n"
+        "# Global Analog Bloom (2x-oversampled Harmonics + Parallel Sustain + Console)\n"
+        "analog_bloom = studio         # off | subtle | studio | lush\n"
+        "# analog_harmonics = 0.48     # 0.0 .. 1.0\n"
+        "# analog_sustain = 0.40       # 0.0 .. 1.0\n"
+        "# analog_console = 0.42       # 0.0 .. 1.0\n",
         fp);
     std::fclose(fp);
   }
@@ -4120,6 +4126,9 @@ void process_cab_or_ir_post(void* this_, uint32_t param2, float** input, uint32_
     p.phase_deg = cfg.ir_phase_deg;
     p.phase_hz = cfg.ir_phase_hz;
     p.delay_ms = cfg.ir_delay_ms;
+    p.analog_harmonics = cfg.analog_harmonics;
+    p.analog_sustain = cfg.analog_sustain;
+    p.analog_console = cfg.analog_console;
   }
   else
   {
@@ -4131,6 +4140,9 @@ void process_cab_or_ir_post(void* this_, uint32_t param2, float** input, uint32_
     p.phase_deg = cfg.cab_phase_deg;
     p.phase_hz = cfg.cab_phase_hz;
     p.delay_ms = cfg.cab_delay_ms;
+    p.analog_harmonics = cfg.analog_harmonics;
+    p.analog_sustain = cfg.analog_sustain;
+    p.analog_console = cfg.analog_console;
   }
 
   // Same buffer for both channels -> process once (mono), never twice.
