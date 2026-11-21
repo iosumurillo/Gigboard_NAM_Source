@@ -420,13 +420,13 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
     set_err(err, err_size, "null arg to nam_elf_patch_wake_chorus");
     return false;
   }
-  if (stub_len < 0x60u || (stub_len & 3u) != 0u || stub_len > 2048u)
+  if (stub_len < 0x80u || (stub_len & 3u) != 0u || stub_len > 2048u)
   {
-    set_err(err, err_size, "unexpected Wake Chorus stub length %zu (expected 96..2048, 4-byte aligned)", stub_len);
+    set_err(err, err_size, "unexpected Wake Chorus stub length %zu (expected 128..2048, 4-byte aligned)", stub_len);
     return false;
   }
-  uint32_t str_rel = rd32(stub_bin, 0x5cu);
-  if (str_rel < 0x60u || str_rel >= (uint32_t)stub_len)
+  uint32_t str_rel = rd32(stub_bin, 0x7cu);
+  if (str_rel < 0x80u || str_rel >= (uint32_t)stub_len)
   {
     set_err(err, err_size, "REFUSING: Wake Chorus stub string offset 0x%x out of bounds (len=%zu)", str_rel, stub_len);
     return false;
@@ -467,6 +467,13 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
       {0x3ed734u, 0x38u, 3u, true,  {0xe30b3d08u, 0xe3403181u, 0xe7931107u, 0u}},
       {0x3ee7e4u, 0x3cu, 4u, true,  {0xe30b3a68u, 0xe3403181u, 0xe59d0050u, 0xe7931102u}},
       {0x3ef764u, 0x40u, 4u, true,  {0xe30b3a68u, 0xe3403181u, 0xe59d0060u, 0xe7931102u}},
+      {0x3a5f30u, 0x44u, 3u, false, {0xe590255cu, 0xe1a03001u, 0xe52de004u, 0u}},
+      {0x3aaa68u, 0x48u, 3u, false, {0xe35200a6u, 0xd3530000u, 0x0a000119u, 0u}},
+      {0x3abd84u, 0x4cu, 3u, false, {0xe2463001u, 0xe35300a5u, 0x9a00000du, 0u}},
+      {0x3b69d8u, 0x50u, 3u, false, {0xe2866001u, 0xe35600a8u, 0x0a000011u, 0u}},
+      {0x3b69f8u, 0x54u, 3u, true,  {0xe3083d28u, 0xe3403181u, 0xe7932106u, 0u}},
+      {0x3c2314u, 0x58u, 3u, false, {0xe2844001u, 0xe35400a8u, 0x0a000011u, 0u}},
+      {0x3c2334u, 0x5cu, 3u, true,  {0xe3093418u, 0xe3403181u, 0xe7932104u, 0u}},
   };
   static const WakeWordPatchSpec kBoundsPatches[] = {
       {0x3ed6c8u, 0xe35200a2u, 0xe35200a3u},
@@ -522,11 +529,12 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   uint32_t eng_vt_bytes = kEngChorusVtWords * 4u;
   uint32_t total_cave_bytes = (uint32_t)stub_len + dsp_vt_bytes + eng_vt_bytes;
   ElfCaveAlloc alloc;
-  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 8u, &alloc, err, err_size))
+  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 12u, &alloc, err, err_size))
     return false;
 
   uint32_t proc_slot = alloc.bss_vaddr;
   uint32_t ui_slot = alloc.bss_vaddr + 4u;
+  uint32_t dspmod_ptr_slot = alloc.bss_vaddr + 8u;
 
   uint32_t dsp_vt_off = alloc.cave_off + (uint32_t)stub_len;
   uint32_t eng_vt_off = dsp_vt_off + dsp_vt_bytes;
@@ -541,12 +549,13 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   wr32(data, (size_t)dsp_vt_off + 8u + 19u * 4u, alloc.cave_vaddr + 0x04u);
   wr32(data, (size_t)eng_vt_off + 8u + 8u * 4u, alloc.cave_vaddr + 0x00u);
 
-  /* Populate stub header words (+0x44..+0x5c). */
-  wr32(data, (size_t)alloc.cave_off + 0x44u, proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x48u, ui_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x4cu, dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x50u, eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x5cu, alloc.cave_vaddr + str_rel);
+  /* Populate stub header words (+0x60..+0x7c). */
+  wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x64u, ui_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x68u, dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x6cu, eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x78u, dspmod_ptr_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x7cu, alloc.cave_vaddr + str_rel);
 
   static const uint32_t kBxIp = 0xe12fff1cu;
   static const uint32_t kBlxIp = 0xe12fff3cu;

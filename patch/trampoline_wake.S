@@ -6,8 +6,8 @@
 //       patch/trampoline_wake.S -o trampoline_wake.o
 //   arm-buildroot-linux-gnueabihf-objcopy -O binary trampoline_wake.o blobs/trampoline_wake.bin
 //
-// Entry table at +0x00..+0x40 (4-byte ARM `b` veneers) + patcher-filled
-// 32-bit header slots at +0x44..+0x60. All branches into Evil use full
+// Entry table at +0x00..+0x5c (24x 4-byte ARM `b` veneers) + patcher-filled
+// 32-bit header slots at +0x60..+0x7c. All branches into Evil use full
 // 32-bit `ldr pc` / `blx ip` because PT_LOAD0 cave distance exceeds +-32 MB.
 
     .syntax unified
@@ -33,15 +33,23 @@ _start:
     b stub_fx_qml                  // +0x38: [14] qml_tbl @ 0x3eca0c / 0x3ed734
     b stub_fx_flag_3ee             // +0x3c: [15] flag_tbl @ 0x3ee7e4
     b stub_fx_flag_3ef             // +0x40: [16] flag_tbl @ 0x3ef764
+    b stub_dspmod_activate         // +0x44: [17] DSPModule activate @ 0x3a5f30
+    b stub_dspmod_3aaa68           // +0x48: [18] DSPModule preset apply guard @ 0x3aaa68
+    b stub_dspmod_3abd84           // +0x4c: [19] DSPModule cleanup/reset guard @ 0x3abd84
+    b stub_unk8d28_loop            // +0x50: [20] unk_8d28 name loop @ 0x3b69d8
+    b stub_unk8d28_load            // +0x54: [21] unk_8d28[r6] load @ 0x3b69f8
+    b stub_unk9418_loop            // +0x58: [22] unk_9418 name loop @ 0x3c2314
+    b stub_unk9418_load            // +0x5c: [23] unk_9418[r4] load @ 0x3c2334
 
     // Patcher-populated 32-bit words (relative to start of trampoline_wake.bin):
-hdr_hook_slot_wake_chorus:   .word 0 // +0x44: .bss slot -> nam_process_wake_chorus
-hdr_hook_slot_fx_ui_desc:    .word 0 // +0x48: .bss slot -> nam_resolve_fx_ui_desc
-hdr_wake_dspmodule_vt:       .word 0 // +0x4c: cloned DSPModule<Chorus> vtable ptr in cave
-hdr_wake_engine_vt:          .word 0 // +0x50: cloned ChorusEngine vtable ptr in cave
-hdr_modfac_sentinel:         .word 0 // +0x54: sentinel before hdr_modfac_92
-hdr_modfac_92:               .word 92 // +0x58: ModFac ID = 92
-hdr_str_wake_chorus_offset:  .word (str_wake_chorus - _start) // +0x5c: rel offset -> patcher converts to VA!
+hdr_hook_slot_wake_chorus:     .word 0 // +0x60: .bss+0 -> nam_process_wake_chorus
+hdr_hook_slot_fx_ui_desc:      .word 0 // +0x64: .bss+4 -> nam_resolve_fx_ui_desc
+hdr_wake_dspmodule_vt:         .word 0 // +0x68: cloned DSPModule<Chorus> vtable ptr in cave
+hdr_wake_engine_vt:            .word 0 // +0x6c: cloned ChorusEngine vtable ptr in cave
+hdr_modfac_sentinel:           .word 0 // +0x70: sentinel before hdr_modfac_92
+hdr_modfac_92:                 .word 92 // +0x74: ModFac ID = 92
+hdr_wake_dspmodule_ptr_slot:   .word 0 // +0x78: .bss+8 -> Wake Chorus DSPModule* (before str VA)
+hdr_str_wake_chorus_offset:    .word (str_wake_chorus - _start) // +0x7c: rel offset -> patcher converts to VA!
 
 // [0] WakeChorusEngine::process (8 args on entry, tail-call through hook_slot)
 wake_process_trampoline:
@@ -89,6 +97,8 @@ modfac_case92:
     ldr pc, addr_modfac_tail
 
 // [3] DSPRegistry loop 1 @ 0x5d8cc4: execute extra iteration for (ModFac=92, "Wake Chorus")
+// Stores resulting DSPModule* into .bss+8 via r7 = hdr_wake_dspmodule_ptr_slot - 4
+// so stock sl + 0x154..0x3ec is not overflowed.
 stub_dspreg_loop1:
     adr r3, hdr_modfac_92
     cmp r6, r3
@@ -96,22 +106,31 @@ stub_dspreg_loop1:
     ldr r3, addr_modfac_tbl_end
     cmp r6, r3
     ldrne pc, addr_dspreg_loop1_body
-    // Finished stock index 166; set r6 & r8 (-4) to feed ModFac 92 + "Wake Chorus"
+    // Finished stock index 166; set r6, r7 (-4), and r8 (-4) to feed ModFac 92 + "Wake Chorus"
     adr r6, hdr_modfac_sentinel
-    adr r8, hdr_modfac_92          // +4 is +0x5c (patched to VA of "Wake Chorus")!
+    ldr r7, hdr_wake_dspmodule_ptr_slot
+    sub r7, r7, #4
+    adr r8, hdr_wake_dspmodule_ptr_slot // +4 is +0x7c (patched to VA of "Wake Chorus")!
     ldr pc, addr_dspreg_loop1_body
 
-// [4] DSPRegistry loop 2 @ 0x5d8fb8: insert "Wake Chorus" before "AMP"
+// [4] DSPRegistry loop 2 @ 0x5d8fb8: insert "Wake Chorus" into both sp+84 (Type) & sp+88 (Action)
+// Note: SP+8 inside pushes -> caller sp+84 = sp+92, caller sp+88 = sp+96, caller sp+248 = sp+256.
+// Also increments r9 so "NoAction" enum index stays synchronized in Action set (sp+88).
 stub_dspreg_loop2:
     push {r4, lr}                  // +8 SP
     add r0, sp, #256               // caller sp+248
-    adr r1, str_wake_chorus
+    ldr r1, hdr_str_wake_chorus_offset
     ldr ip, addr_stdstr_ctor
     blx ip
     add r1, sp, #256
-    add r0, sp, #96                // caller sp+88
+    add r0, sp, #92                // caller sp+84 (11-slot Type enum set)
     ldr ip, addr_set_insert_str
     blx ip
+    add r1, sp, #256
+    add r0, sp, #96                // caller sp+88 (Action enum set)
+    ldr ip, addr_set_insert_str
+    blx ip
+    add r9, r9, #1                 // adjust NoAction index for Wake Chorus inserted before it
     add r0, sp, #256
     ldr ip, addr_stdstr_dtor
     blx ip
@@ -367,3 +386,108 @@ str_wake_chr:              .asciz "Wake Chr"
     .balign 4
 str_wake_chorus_dir:       .asciz "Wake Chorus/"
     .balign 4
+
+// [17] DSPModule activate @ 0x3a5f30 (replaces ldr r2,[r0,#0x55c]; mov r3,r1; push {lr})
+stub_dspmod_activate:
+    cmp r1, #168
+    beq 1f
+    ldr r2, [r0, #1372]
+    mov r3, r1
+    push {lr}
+    ldr pc, addr_3a5f3c
+1:
+    ldr r0, hdr_wake_dspmodule_ptr_slot
+    ldr r0, [r0]
+    cmp r0, #0
+    bxeq lr
+    mov r1, #1
+    mov r2, #0
+    mov r3, #0
+    ldr ip, [r0]
+    ldr ip, [ip, #64]              // DSPModule::vtable[16]
+    bx ip
+
+// [18] DSPModule preset apply guard @ 0x3aaa68 (replaces cmp r2,#166; cmple r3,#0; beq 0x3aaedc)
+stub_dspmod_3aaa68:
+    cmp r2, #168
+    beq 1f
+    cmp r2, #166
+    cmple r3, #0
+    ldreq pc, addr_3aaedc
+    ldr pc, addr_3aaa74
+1:
+    cmp r3, #0
+    ldrne pc, addr_3aaa7c
+    ldr r0, hdr_wake_dspmodule_ptr_slot
+    ldr r0, [r0]
+    cmp r0, #0
+    ldreq pc, addr_3aaef0
+    ldr r3, [r0]
+    ldr r3, [r3, #68]              // DSPModule::vtable[17]
+    push {r4, lr}
+    blx r3
+    pop {r4, lr}
+    ldr pc, addr_3aaef0
+
+// [19] DSPModule cleanup/reset guard @ 0x3abd84 (replaces sub r3,r6,#1; cmp r3,#165; bls 0x3abdc8)
+stub_dspmod_3abd84:
+    cmp r6, #168
+    ldreq pc, addr_3abdc8
+    sub r3, r6, #1
+    cmp r3, #165
+    ldrls pc, addr_3abdc8
+    ldr pc, addr_3abd90
+
+// [20] unk_8d28 name loop @ 0x3b69d8 (replaces add r6,r6,#1; cmp r6,#168; beq 0x3b6a2c)
+stub_unk8d28_loop:
+    add r6, r6, #1
+    cmp r6, #168
+    beq 1f
+    ldrhi pc, addr_3b6a2c
+    ldr pc, addr_3b69e4
+1:
+    ldr r1, hdr_str_wake_chorus_offset
+    ldr pc, addr_3b69e8
+
+// [21] unk_8d28[r6] load @ 0x3b69f8 (replaces movw r3,#0x8d28; movt r3,#0x181; ldr r2,[r3,r6,lsl #2])
+stub_unk8d28_load:
+    ldr r3, addr_unk8d28
+    cmp r6, #168
+    ldreq r2, [r3, #(71 * 4)]
+    ldrne r2, [r3, r6, lsl #2]
+    bx lr
+
+// [22] unk_9418 name loop @ 0x3c2314 (replaces add r4,r4,#1; cmp r4,#168; beq 0x3c2368)
+stub_unk9418_loop:
+    add r4, r4, #1
+    cmp r4, #168
+    beq 1f
+    ldrhi pc, addr_3c2368
+    ldr pc, addr_3c2320
+1:
+    ldr r1, hdr_str_wake_chorus_offset
+    ldr pc, addr_3c2324
+
+// [23] unk_9418[r4] load @ 0x3c2334 (replaces movw r3,#0x9418; movt r3,#0x181; ldr r2,[r3,r4,lsl #2])
+stub_unk9418_load:
+    ldr r3, addr_unk9418
+    cmp r4, #168
+    ldreq r2, [r3, #(71 * 4)]
+    ldrne r2, [r3, r4, lsl #2]
+    bx lr
+
+addr_3a5f3c:               .word 0x003a5f3c
+addr_3aaedc:               .word 0x003aaedc
+addr_3aaa74:               .word 0x003aaa74
+addr_3aaa7c:               .word 0x003aaa7c
+addr_3aaef0:               .word 0x003aaef0
+addr_3abdc8:               .word 0x003abdc8
+addr_3abd90:               .word 0x003abd90
+addr_3b6a2c:               .word 0x003b6a2c
+addr_3b69e4:               .word 0x003b69e4
+addr_3b69e8:               .word 0x003b69e8
+addr_unk8d28:              .word 0x01818d28
+addr_3c2368:               .word 0x003c2368
+addr_3c2320:               .word 0x003c2320
+addr_3c2324:               .word 0x003c2324
+addr_unk9418:              .word 0x01819418
