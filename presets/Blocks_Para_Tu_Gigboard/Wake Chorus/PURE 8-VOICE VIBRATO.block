@@ -1,0 +1,1 @@
+{"data":{"Wake Chorus":{"childorder":["Sync","Rate","Depth","Feedback","Mix"],"children":{"Depth":{"type":0,"value":62},"Feedback":{"type":0,"value":0},"Mix":{"type":0,"value":100},"Rate":{"type":0,"value":1.8},"Sync":{"state":false,"type":1}}}},"info":{"version":"1.0.9"}}
