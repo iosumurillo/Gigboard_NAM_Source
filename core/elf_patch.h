@@ -51,11 +51,14 @@ bool nam_elf_patch_amp_ui(uint8_t* data, size_t data_len, const uint8_t* stub_bi
 
 typedef struct
 {
-  uint32_t process_slot_addr; /* pass as NAM_HOOK_SLOT_WAKE_CHORUS_ADDR */
-  uint32_t ui_desc_slot_addr; /* pass as NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR */
+  uint32_t process_slot_addr;          /* pass as NAM_HOOK_SLOT_WAKE_CHORUS_ADDR */
+  uint32_t ui_desc_slot_addr;          /* pass as NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR */
+  uint32_t rockstar_process_slot_addr; /* pass as NAM_HOOK_SLOT_ROCKSTAR_CHORUS_ADDR */
   uint32_t stub_vaddr;
   uint32_t dspmodule_vtable_vaddr;
   uint32_t engine_vtable_vaddr;
+  uint32_t rockstar_dspmodule_vtable_vaddr;
+  uint32_t rockstar_engine_vtable_vaddr;
 } WakeChorusPatchResult;
 
 /* Injects the additive Wake Chorus (FX_ID 168, ModFac 92) stub + cloned

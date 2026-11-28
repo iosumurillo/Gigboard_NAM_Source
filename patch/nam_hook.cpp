@@ -81,6 +81,7 @@
 #include "NamLoadCalibrator.h"
 #include "dsp_cab_enhance.h"
 #include "dsp_wake_chorus.h"
+#include "dsp_rockstar_chorus.h"
 
 namespace
 {
@@ -4932,8 +4933,10 @@ static pthread_mutex_t g_wake_ui_desc_mu = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<bool> g_wake_ui_desc_ready{false};
 static constexpr uint32_t kFxChorusTemplateId = 71u;
 static constexpr uint32_t kFxWakeChorusId = 168u;
-static constexpr size_t kFxWakeChorusSlots = 6u; // Rate, Depth, Octave, Mix, Sync, Null
+static constexpr uint32_t kFxRockStarChorusId = 169u;
+static constexpr size_t kFxWakeChorusSlots = 6u; // Rate, Depth, Octave/Dimension, Mix, Sync, Null
 static AmpUiSlot g_wake_ui_descs[kFxWakeChorusSlots]{};
+static AmpUiSlot g_rockstar_ui_descs[kFxWakeChorusSlots]{};
 
 static float read_finite_float_clamped(const void* base, size_t offset, float lo, float hi, float fallback)
 {
@@ -4955,10 +4958,16 @@ static void ensure_wake_ui_desc_initialized(const AmpUiSlot* const* stock_fx_tbl
     if (tpl)
     {
       for (size_t s = 0; s < kFxWakeChorusSlots; ++s)
+      {
         g_wake_ui_descs[s] = tpl[s];
-      // Slot 2: Feedback -> Octave; Slot 3: Mix/Width -> Mix.
+        g_rockstar_ui_descs[s] = tpl[s];
+      }
+      // Wake Chorus: Slot 2 Feedback -> Octave; Slot 3 Mix/Width -> Mix.
       apply_ui_labels(g_wake_ui_descs[2], {"Octave", "Octave", "Octave", "", "Octave"});
       apply_ui_labels(g_wake_ui_descs[3], {"Mix", "Mix", "Mix", "", "Mix"});
+      // RockStar: Slot 2 Feedback -> Dimension; Slot 3 Mix/Width -> Mix.
+      apply_ui_labels(g_rockstar_ui_descs[2], {"Dimension", "Dimension", "Dimension", "", "Dim"});
+      apply_ui_labels(g_rockstar_ui_descs[3], {"Mix", "Mix", "Mix", "", "Mix"});
       g_wake_ui_desc_ready.store(true, std::memory_order_release);
     }
   }
@@ -5011,6 +5020,12 @@ extern "C" const void* nam_resolve_fx_ui_desc(uint32_t fx_id, const void* const*
   {
     ensure_wake_ui_desc_initialized(tbl);
     return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_wake_ui_descs)
+                                                                : static_cast<const void*>(tbl[kFxChorusTemplateId]);
+  }
+  if (fx_id == kFxRockStarChorusId)
+  {
+    ensure_wake_ui_desc_initialized(tbl);
+    return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_rockstar_ui_descs)
                                                                 : static_cast<const void*>(tbl[kFxChorusTemplateId]);
   }
 
@@ -5070,6 +5085,57 @@ extern "C" void nam_process_wake_chorus(void* this_, uint32_t /*param2*/, float*
   p.sync_hz = 0.0f;
   p.depth = read_finite_float_clamped(this_, 0x334u, 0.0f, 1.0f, 0.50f);
   p.octave = read_finite_float_clamped(this_, 0x348u, 0.0f, 1.0f, 0.0f);
+  p.mix = read_finite_float_clamped(this_, 0x354u, 0.0f, 1.0f, 0.50f);
+
+  inst->process_block(in_l, in_r, out_l, out_r, numFrames, p, fs, false);
+
+  if (out_r && flags)
+    *flags = (*flags & ~0x00ff0000u) | 0x00020000u;
+}
+
+extern "C" void nam_process_rockstar_chorus(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                            float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  if (!this_ || !input || !output || numFrames <= 0 || numChannels == 0 || !input[0])
+    return;
+
+  const auto* self_bytes = static_cast<const uint8_t*>(this_);
+  const bool bypassed = (*(self_bytes + 0x26bu) != 0u);
+  const bool use_alt_bus =
+      (flags && ((*flags & 0x04000000u) != 0u) && (*(self_bytes + 0x2bfu) != 0u) && output[2] && output[3]);
+
+  float** out_bus = use_alt_bus ? (output + 2) : output;
+  float* out_l = out_bus[0];
+  float* out_r = (out_bus[1] && out_bus[1] != out_l) ? out_bus[1] : nullptr;
+  if (!out_l)
+    return;
+
+  const float* in_l = input[0];
+  const float* in_r = (numChannels >= 2u && input[1]) ? input[1] : in_l;
+
+  hr_dsp::RockStarChorusInstance* inst = hr_dsp::rockstar_chorus_pool().try_get(this_);
+  if (bypassed || !inst)
+  {
+    if (out_l != in_l)
+      std::memcpy(out_l, in_l, static_cast<size_t>(numFrames) * sizeof(float));
+    if (out_r && out_r != in_r)
+      std::memcpy(out_r, in_r, static_cast<size_t>(numFrames) * sizeof(float));
+    if (inst && inst->was_active)
+      inst->reset();
+    return;
+  }
+
+  const float fs = read_finite_float_clamped(this_, 0x31cu, 44100.0f, 96000.0f, 48000.0f);
+  const float rate_raw_hz = read_finite_float_clamped(this_, 0x328u, 0.10f, 10.0f, 0.50f);
+  constexpr float kInvLog100 = 0.21714724095162588f; // 1.0 / ln(100.0)
+  const float rate01 = std::clamp(std::log(rate_raw_hz * 10.0f) * kInvLog100, 0.0f, 1.0f);
+
+  hr_dsp::RockStarChorusParams p{};
+  p.enable = true;
+  p.rate = rate01;
+  p.depth = read_finite_float_clamped(this_, 0x334u, 0.0f, 1.0f, 0.60f);
+  p.dimension = read_finite_float_clamped(this_, 0x348u, 0.0f, 1.0f, 0.50f);
   p.mix = read_finite_float_clamped(this_, 0x354u, 0.0f, 1.0f, 0.50f);
 
   inst->process_block(in_l, in_r, out_l, out_r, numFrames, p, fs, false);

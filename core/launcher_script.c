@@ -57,6 +57,19 @@ static const char* const MOD_TAIL =
   "  _write_wc \"PURE 8-VOICE VIBRATO.block\" 62 0 100 1.8 false\n"
   "  _write_wc \"ROTARY LESLIE FAST.block\" 52 10 82 4.8 false\n"
   "  _write_wc \"SUB OCTAVE SHIMMER.block\" 55 62 54 0.4 false\n"
+  "  _rs_dir=\"/media/az01-internal/Evil/usb_mnt/Blocks/ROCKSTAR\"\n"
+  "  mkdir -p \"$_rs_dir\"\n"
+  "  _write_rs() {\n"
+  "    [ -f \"$_rs_dir/$1\" ] || printf '{\"data\":{\"RockStar\":{\"childorder\":[\"Sync\",\"Rate\",\"Depth\",\"Feedback\",\"Mix\"],\"children\":{\"Depth\":{\"type\":0,\"value\":%s},\"Feedback\":{\"type\":0,\"value\":%s},\"Mix\":{\"type\":0,\"value\":%s},\"Rate\":{\"type\":0,\"value\":%s},\"Sync\":{\"state\":%s,\"type\":1}}}},\"info\":{\"version\":\"1.0.9\"}}\\n' \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" > \"$_rs_dir/$1\"\n"
+  "  }\n"
+  "  _write_rs \"+DEFAULT ROCKSTAR.block\" 62 55 50 0.45 false\n"
+  "  _write_rs \"80s LA STUDIO CLEAN.block\" 58 65 48 0.38 false\n"
+  "  _write_rs \"DIMENSION D MODE 4.block\" 72 88 52 0.55 false\n"
+  "  _write_rs \"HYPER TRI-STEREO.block\" 85 95 62 0.72 false\n"
+  "  _write_rs \"LIQUID LEAD ARENA.block\" 66 75 45 1.15 false\n"
+  "  _write_rs \"SHIMMERING ARPEGGIO.block\" 74 80 58 0.30 false\n"
+  "  _write_rs \"SUBTLE WIDE RHYTHM.block\" 40 45 36 0.28 false\n"
+  "  _write_rs \"PURE TRI-VIBRATO.block\" 78 60 100 2.40 false\n"
   "fi\n";
 
 #define OLD_EXEC "systemd-inhibit --what=handle-power-key /usr/Evil/Evil"
@@ -104,6 +117,7 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
                                 const char* hook_slot_ui_desc_addr_hex, const char* hook_slot_ui_tag_addr_hex,
                                 const char* hook_slot_wake_chorus_addr_hex,
                                 const char* hook_slot_wake_ui_desc_addr_hex,
+                                const char* hook_slot_rockstar_chorus_addr_hex,
                                 char** out, char* err, size_t err_size)
 {
   *out = NULL;
@@ -192,6 +206,7 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
       {"NAM_HOOK_SLOT_UI_TAG_ADDR", hook_slot_ui_tag_addr_hex},
       {"NAM_HOOK_SLOT_WAKE_CHORUS_ADDR", hook_slot_wake_chorus_addr_hex},
       {"NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR", hook_slot_wake_ui_desc_addr_hex},
+      {"NAM_HOOK_SLOT_ROCKSTAR_CHORUS_ADDR", hook_slot_rockstar_chorus_addr_hex},
   };
   for (size_t i = 0; i < sizeof(optional_slots) / sizeof(optional_slots[0]); ++i)
   {

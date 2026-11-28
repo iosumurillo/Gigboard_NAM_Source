@@ -423,15 +423,17 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
     set_err(err, err_size, "null arg to nam_elf_patch_wake_chorus");
     return false;
   }
-  if (stub_len < 0x80u || (stub_len & 3u) != 0u || stub_len > 2048u)
+  if (stub_len < 0xacu || (stub_len & 3u) != 0u || stub_len > 4096u)
   {
-    set_err(err, err_size, "unexpected Wake Chorus stub length %zu (expected 128..2048, 4-byte aligned)", stub_len);
+    set_err(err, err_size, "unexpected Wake Chorus stub length %zu (expected 172..4096, 4-byte aligned)", stub_len);
     return false;
   }
   uint32_t str_rel = rd32(stub_bin, 0x7cu);
-  if (str_rel < 0x80u || str_rel >= (uint32_t)stub_len)
+  uint32_t rs_str_rel = rd32(stub_bin, 0xa8u);
+  if (str_rel < 0xacu || str_rel >= (uint32_t)stub_len || rs_str_rel < 0xacu || rs_str_rel >= (uint32_t)stub_len)
   {
-    set_err(err, err_size, "REFUSING: Wake Chorus stub string offset 0x%x out of bounds (len=%zu)", str_rel, stub_len);
+    set_err(err, err_size, "REFUSING: Wake/RockStar stub string offset (0x%x / 0x%x) out of bounds (len=%zu)",
+            str_rel, rs_str_rel, stub_len);
     return false;
   }
 
@@ -482,9 +484,9 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
       {0x3d47b0u, 0x84u, 4u, false, {0xe2800004u, 0xe1cd40d0u, 0xe28dd018u, 0xea068fb0u}},
   };
   static const WakeWordPatchSpec kBoundsPatches[] = {
-      {0x3ed6c8u, 0xe35200a2u, 0xe35200a3u},
-      {0x3ee718u, 0xe35300a2u, 0xe35300a3u},
-      {0x3ef698u, 0xe35300a2u, 0xe35300a3u},
+      {0x3ed6c8u, 0xe35200a2u, 0xe35200a4u},
+      {0x3ee718u, 0xe35300a2u, 0xe35300a4u},
+      {0x3ef698u, 0xe35300a2u, 0xe35300a4u},
   };
 
   for (size_t i = 0; i < sizeof(kDetours) / sizeof(kDetours[0]); ++i)
@@ -533,37 +535,56 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
 
   uint32_t dsp_vt_bytes = kDspChorusVtWords * 4u;
   uint32_t eng_vt_bytes = kEngChorusVtWords * 4u;
-  uint32_t total_cave_bytes = (uint32_t)stub_len + dsp_vt_bytes + eng_vt_bytes;
+  uint32_t total_cave_bytes = (uint32_t)stub_len + 2u * dsp_vt_bytes + 2u * eng_vt_bytes;
   ElfCaveAlloc alloc;
-  /* Reserve 56 B in .bss: +0 proc_slot, +4 ui_slot, +8..+39 4x {owner_sl, dspmod_ptr},
-   * +40..+51 wake_proxy_vec (std::vector<ProxyParam*>), +52..+55 wake_param_group_ptr. */
-  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 56u, &alloc, err, err_size))
+  /* Reserve 112 B in .bss:
+   *   +0 proc_slot (Wake), +4 ui_slot, +8..+39 Wake 4x {owner_sl, mod_ptr},
+   *   +40..+51 wake_proxy_vec, +52..+55 wake_param_group_ptr,
+   *   +56 rs_proc_slot (RockStar), +60 reserved pad,
+   *   +64..+95 RockStar 4x {owner_sl, mod_ptr} (slot + 56),
+   *   +96..+107 rs_proxy_vec (slot + 88), +108..+111 rs_param_group_ptr (slot + 100). */
+  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 112u, &alloc, err, err_size))
     return false;
 
   uint32_t proc_slot = alloc.bss_vaddr;
   uint32_t ui_slot = alloc.bss_vaddr + 4u;
   uint32_t dspmod_ptr_slot = alloc.bss_vaddr + 8u;
+  uint32_t rs_proc_slot = alloc.bss_vaddr + 56u;
 
   uint32_t dsp_vt_off = alloc.cave_off + (uint32_t)stub_len;
   uint32_t eng_vt_off = dsp_vt_off + dsp_vt_bytes;
+  uint32_t rs_dsp_vt_off = eng_vt_off + eng_vt_bytes;
+  uint32_t rs_eng_vt_off = rs_dsp_vt_off + dsp_vt_bytes;
+
   uint32_t dsp_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + kWakeVtPrefixBytes;
-  uint32_t eng_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + dsp_vt_bytes + kWakeVtPrefixBytes;
+  uint32_t eng_vt_ptr_va = dsp_vt_ptr_va + dsp_vt_bytes;
+  uint32_t rs_dsp_vt_ptr_va = eng_vt_ptr_va + eng_vt_bytes;
+  uint32_t rs_eng_vt_ptr_va = rs_dsp_vt_ptr_va + dsp_vt_bytes;
 
   memcpy(data + alloc.cave_off, stub_bin, stub_len);
   memcpy(data + dsp_vt_off, data + dsp_vt_fo, dsp_vt_bytes);
   memcpy(data + eng_vt_off, data + eng_vt_fo, eng_vt_bytes);
+  memcpy(data + rs_dsp_vt_off, data + dsp_vt_fo, dsp_vt_bytes);
+  memcpy(data + rs_eng_vt_off, data + eng_vt_fo, eng_vt_bytes);
 
   /* Redirect cloned vtable slots [19] (Engine factory) and [8] (process). */
   wr32(data, (size_t)dsp_vt_off + kWakeVtPrefixBytes + 19u * 4u, alloc.cave_vaddr + 0x04u);
   wr32(data, (size_t)eng_vt_off + kWakeVtPrefixBytes + 8u * 4u, alloc.cave_vaddr + 0x00u);
+  wr32(data, (size_t)rs_dsp_vt_off + kWakeVtPrefixBytes + 19u * 4u, alloc.cave_vaddr + 0x8cu);
+  wr32(data, (size_t)rs_eng_vt_off + kWakeVtPrefixBytes + 8u * 4u, alloc.cave_vaddr + 0x88u);
 
-  /* Populate stub header words (+0x60..+0x7c). */
+  /* Populate Wake Chorus (+0x60..+0x7c) & RockStar (+0x90..+0xa8) header words. */
   wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
   wr32(data, (size_t)alloc.cave_off + 0x64u, ui_slot);
   wr32(data, (size_t)alloc.cave_off + 0x68u, dsp_vt_ptr_va);
   wr32(data, (size_t)alloc.cave_off + 0x6cu, eng_vt_ptr_va);
   wr32(data, (size_t)alloc.cave_off + 0x78u, dspmod_ptr_slot);
   wr32(data, (size_t)alloc.cave_off + 0x7cu, alloc.cave_vaddr + str_rel);
+
+  wr32(data, (size_t)alloc.cave_off + 0x90u, rs_proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x94u, rs_dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x98u, rs_eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0xa8u, alloc.cave_vaddr + rs_str_rel);
 
   static const uint32_t kBxIp = 0xe12fff1cu;
   static const uint32_t kBlxIp = 0xe12fff3cu;
@@ -589,8 +610,11 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
 
   result->process_slot_addr = proc_slot;
   result->ui_desc_slot_addr = ui_slot;
+  result->rockstar_process_slot_addr = rs_proc_slot;
   result->stub_vaddr = alloc.cave_vaddr;
   result->dspmodule_vtable_vaddr = dsp_vt_ptr_va;
   result->engine_vtable_vaddr = eng_vt_ptr_va;
+  result->rockstar_dspmodule_vtable_vaddr = rs_dsp_vt_ptr_va;
+  result->rockstar_engine_vtable_vaddr = rs_eng_vt_ptr_va;
   return true;
 }

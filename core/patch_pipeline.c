@@ -594,12 +594,15 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
   }
   char hook_slot_wake_chorus_hex[32];
   char hook_slot_wake_ui_desc_hex[32];
+  char hook_slot_rockstar_chorus_hex[32];
   if (has_wake_chorus_patch)
   {
     snprintf(hook_slot_wake_chorus_hex, sizeof(hook_slot_wake_chorus_hex), "0x%x",
              wake_chorus_result.process_slot_addr);
     snprintf(hook_slot_wake_ui_desc_hex, sizeof(hook_slot_wake_ui_desc_hex), "0x%x",
              wake_chorus_result.ui_desc_slot_addr);
+    snprintf(hook_slot_rockstar_chorus_hex, sizeof(hook_slot_rockstar_chorus_hex), "0x%x",
+             wake_chorus_result.rockstar_process_slot_addr);
   }
   if (!nam_build_launcher_script(script_data, hook_slot_hex, has_v2_hijack ? hook_slot_v2_hex : NULL,
                                   has_amp_hijack ? hook_slot_amp_hex : NULL,
@@ -608,7 +611,9 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
                                   has_amp_ui_patch ? hook_slot_ui_desc_hex : NULL,
                                   has_amp_ui_patch ? hook_slot_ui_tag_hex : NULL,
                                   has_wake_chorus_patch ? hook_slot_wake_chorus_hex : NULL,
-                                  has_wake_chorus_patch ? hook_slot_wake_ui_desc_hex : NULL, &new_script, err, err_size))
+                                  has_wake_chorus_patch ? hook_slot_wake_ui_desc_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_rockstar_chorus_hex : NULL,
+                                  &new_script, err, err_size))
     goto cleanup;
   free(script_data);
   script_data = NULL;
