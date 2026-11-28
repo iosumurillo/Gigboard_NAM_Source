@@ -2,13 +2,15 @@
 name: headrush-gigboard-modding
 description: >-
   Complete architectural blueprint and engineering runbook for modding HeadRush
-  Gigboard (HG02 / FW 2.7) Linux ARMv7-A firmware: FIT/XZ/ext4 pipeline, non-PIE
-  Evil ELF vtable/detour patching, LD_PRELOAD scoping, additive amps & FX
-  (Mesa Triple Crown, Custom Amps 53-62, Wake Chorus FX_ID 168 / ModFac 92),
-  NAM A2 NEON inference, Reactive Load + Analog Bloom DSP, QML/RCC/QV4 patching,
-  SA_SIGINFO boot diagnostics, verification scripts, and Windows SFX repacking.
-  Use whenever modifying, debugging, building, verifying, or extending any part
-  of the HeadRush Gigboard firmware mod.
+  Gigboard (HG02 / FW 2.7) Linux ARMv7-A firmware and creating new custom
+  additive FX pedals & amps: FIT/XZ/ext4 pipeline, non-PIE Evil ELF vtable &
+  26-site detour patching, LD_PRELOAD scoping, additive amps (53-62) and custom
+  FX creation (8-voice Wake Chorus FX_ID 168 / ModFac 92, ProxyParam binding,
+  stereo *flags & bypass ABI, dedicated PNG RCC slots, QML & .block presets),
+  NAM A2 NEON inference, Reactive Load + Analog Bloom DSP, ASan/UBSan host DSP
+  testing, SA_SIGINFO boot diagnostics, and Windows SFX repacking. Use whenever
+  modifying, debugging, creating new effects for, verifying, or extending any
+  part of the HeadRush Gigboard firmware mod.
 ---
 
 # HeadRush Gigboard (HG02 / FW 2.7) Firmware & DSP Modding Skill
@@ -25,6 +27,8 @@ Read only the reference file relevant to your current task:
    - Read [dsp-and-nam-architecture.md](./references/dsp-and-nam-architecture.md) when modifying `patch/nam_hook.cpp`, `patch/ReactiveLoadSimulator.*`, `patch/NamLoadCalibrator.*`, `patch/dsp_*.h`, custom amp models (`53..62`), or Wake Chorus DSP (`dsp_wake_chorus.h`).
 3. **WSL ARM Build, Host Tests, Binary Verification & Windows SFX Repacking**
    - Read [build-verify-repack-runbook.md](./references/build-verify-repack-runbook.md) when compiling ARM blobs, building `gui-core-cli-wake-chorus`, running host/image checks, or building a release `.exe`.
+4. **Creating New Custom Additive FX Pedals (End-to-End Playbook)**
+   - Read [additive-fx-creation-playbook.md](./references/additive-fx-creation-playbook.md) whenever designing, wiring, skinning, debugging, or verifying a new custom additive FX pedal (`FX_ID >= 168`): ABI/bypass/`*flags` discovery, 26-site ELF dispatch, multi-tap/LFO/sub-octave DSP patterns, dedicated unused PNG RCC slots, QML mappings, presets, and the 4-tier verification gate.
 
 ## Non-Negotiable Architecture Invariants
 

@@ -1,6 +1,6 @@
 ---
 name: embedded-audio-re-engineering
-description: Protocolo avanzado de ingeniería inversa, hijacking de audio DSP (NAM, biquads, trampolines ELF, vtables), telemetría de memoria en tiempo real, manipulación de recursos Qt/QML/RCC con padding exacto y empaquetado seguro de firmware embebido (FIT, ext4, SFX).
+description: Protocolo avanzado de ingeniería inversa, hijacking de audio DSP (NAM, biquads, trampolines ELF, vtables), creación de efectos aditivos completos (clonación de vtables, binding ProxyParam, polaridad bypass, salida estéreo en grafo de audio, LFOs/multi-tap/sub-octava), telemetría de memoria en tiempo real, manipulación de recursos Qt/QML/RCC con padding exacto, validación DSP host ASan/UBSan y empaquetado seguro de firmware embebido (FIT, ext4, SFX).
 ---
 
 # Embedded Audio & Firmware Reverse Engineering Protocol
@@ -98,11 +98,11 @@ Para reemplazar imágenes PNG en binarios compilados sin alterar el árbol de of
    - Si el prefijo de 4 bytes BE es externo al blob (ej. `ActiveStomp.qml` en `0x1852310`, `raw=15288 B`, `z=2735 B`): recortar comentarios/espacios redundantes preservando el encabezado que busquen los verificadores, calcular `budget = target_raw_len - len(base) - 6`, rellenar con `\n/*` + `k` caracteres ASCII aleatorios de alta entropía (sin `*/`) + `(budget - k)` espacios + `*/\n`, y hacer búsqueda binaria sobre `k` (y barrido de semilla) hasta que **simultáneamente** `len(raw) == target_raw_len` y `len(zlib.compress(raw, level)) == target_comp`. Si no, `qUncompress()` rechazará la descompresión.
 4. Invalidar el bytecode precompilado de Qt Quick Compiler (QV4) alterando la firma mágica (`qv4cdata` $\to$ `qv4xdata`) o el nombre del archivo registrado (`/ActiveStomp` $\to$ `/XctiveStomp`), forzando a Qt a recompilar el archivo QML modificado desde el árbol RCC en tiempo de arranque.
 
-### C. Mapeo de Nombres en QML para Evitar Errores de Recurso
-- Si se renombra o añade un modelo en la tabla de cadenas de la base de datos o binario (ej. `"82 LEAD 800 Bright"` $\to$ `"82 LEAD 800 (NAM) "`, o `"Wake Chorus"` sin `.png` propio en Qt RCC), QML buscará la imagen con el nombre nuevo (`"Wake Chorus.png"`) y fallará (`Image.Error`).
-- Para evitarlo en cadena de señal (`ActiveStomp.qml`) y preview (`BlockDetails.qml`), encadenar `.replace(...)` en la propiedad `source` del `Image`:
+### C. Mapeo de Nombres en QML y Reutilización de Slots PNG Libres
+- Si se renombra o añade un efecto en la base de datos o binario sin su `.png` homónimo en Qt RCC (`"Wake Chorus.png"`), QML lanzará `Image.Error`.
+- Para darle su propio artwork sin pisar pedales de fábrica (`Chorus.png`), localizar un slot libre/sin uso en el árbol RCC (p. ej. el fallback de error `Other.png`), inyectar ahí el PNG `286x442` con esquinas redondeadas transparentes vía chunk `paDd`, y encadenar `.replace(...)` tanto en la cadena de señal (`ActiveStomp.qml`) como en el preview (`BlockDetails.qml`):
   ```qml
-  source: "../../Pages/ModuleEditors/img/" + signalChainModule.typeProp.translator.string.replace(" 2", "").replace("Wake Chorus", "Chorus") + ".png"
+  source: "../../Pages/ModuleEditors/img/" + signalChainModule.typeProp.translator.string.replace(" 2", "").replace("Wake Chorus", "Other") + ".png"
   ```
 
 ---
@@ -123,4 +123,24 @@ Para reemplazar imágenes PNG en binarios compilados sin alterar el árbol de of
    - Sobrescribir con 8 ceros `0x00` tanto el RVA como el tamaño de la tabla de certificados.
    - Reensamblar el archivo ejecutable concatenando el prefijo SFX modificado con el nuevo archivo `.7z` generado en orden estricto de ficheros.
    - Validar con `7z t <executable.exe>` para confirmar que la extracción devuelve `Everything is Ok`.
+
+---
+
+## 6. Creación de Efectos Aditivos Completos (Custom FX End-to-End)
+
+Para añadir un pedal de efecto completamente nuevo sin sustituir ninguno de fábrica:
+
+1. **Clonación de plantilla y prefijo Itanium ABI (36 bytes):**
+   - Clonar las vtables `DSPModule<T>` y `Engine` copiando los **36 bytes negativos completos `[-9..-1]`** (8 ceros + RTTI `typeinfo*`), nunca solo 8 bytes, porque las rutinas de liberación (`unref`) leen `[vtable - 36]`.
+   - Aislar el puntero `DSPModule*` en `.bss` **por instancia de `DSPRegistry`** (`{owner_sl, mod_ptr}`): los sistemas con doble motor instancian dos registros separados.
+2. **Despacho en menús, fábrica y binding `ProxyParam`:**
+   - Añadir el caso en la factoría (`ModFac`), los bucles de registro (`DSPRegistry`, ajustando el índice enum `"NoAction"`), la lista de categoría, tablas de nombres/tags/QML/UI (`resolve_fx_ui_desc` para renombrar perillas) y guardas de selección de slot en tiempo de ejecución.
+   - Usar un `std::vector<ProxyParam*>` **dedicado en `.bss`** (no reutilizar el de otro FX), proteger cualquier colisión en el array de `ParamGroup*` (ej. guardar/restaurar `'Input'` en el slot `168`), y enganchar el epílogo de `selectActiveEngine` para enlazar `[proxy + 120]` en el arranque y en cada cambio de rig; sin eso los controles aparecen vacíos e inhabilitados.
+3. **Contrato exacto de audio (`process()`): polaridad, in-place y `*flags`:**
+   - Verificar en desensamblado si `+0x26b` es **bypass** (`0 = ACTIVO`, `!= 0 = BYPASS`). Leer entradas antes de escribir salidas (`in-place safe`).
+   - En bloques mono/estéreo $\to$ estéreo real, actualizar los bits de conteo de canales en `*flags` (`*flags = (*flags & ~0x00ff0000u) | 0x00020000u`) y respetar buses alternativos (`trails`/paralelo) si aplica.
+4. **Arquitectura DSP en tiempo real y verificación host ASan/UBSan:**
+   - Sin heap ni mutexes en audio; estado por instancia (`InstancePool`), suavizado 1-polo (`~25 Hz`), rampa anti-clic (`~64` muestras), filtro anti-denormales y mezcla de potencia constante.
+   - Para chorus/modulación orgánicos: búfer circular compartido + Hermite cúbica, retardos base primos/áureos (`6–28 ms`), múltiples LFOs híbridos seno-triángulo de ratios no enteros en parejas `+1/-1`, coloración BBD (`100 Hz – 5.8 kHz` + `tanh`) y, para sub-octava `-1 oct` sin artefactos granulares, divisor analógico flip-flop con histéresis + envolvente + LPF resonante (`~350 Hz`).
+   - **Obligatorio antes de compilar ARM:** probar en host con `-fsanitize=address,undefined` a `44.1 / 48 / 96 kHz` (bypass, `Mix=0`, conversión mono$\to$estéreo, análisis DFT espectral de octava/filtros y equivalencia bit a bit `in-place`).
 
