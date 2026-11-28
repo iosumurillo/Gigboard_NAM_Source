@@ -93,16 +93,16 @@ Para reemplazar imágenes PNG en binarios compilados sin alterar el árbol de of
 ### B. Descompresión y Re-compresión Exacta de QML
 1. Extraer el bloque comprimido con zlib (`0x78 0x9c`).
 2. Descomprimir e introducir los cambios de bindings o rutas.
-3. Para mantener el tamaño comprimido exacto al byte original:
-   - Añadir un comentario de relleno `/* [caracteres_aleatorios] */`.
-   - Iterar con semillas pseudoaleatorias hasta que `zlib.compress(cand, 9)` devuelva exactamente el número objetivo de bytes comprimidos (`target_comp`).
+3. Para mantener el tamaño comprimido exacto al byte original (y en recursos cuyo encabezado de longitud descomprimida de 4 bytes BE en Qt RCC permanece fuera del parche, **también el tamaño descomprimido exacto**):
+   - Si el payload incluye su propio prefijo de 4 bytes BE (`len(raw)`), actualizar dicho prefijo y ajustar un comentario `/* ... */` con semillas pseudoaleatorias hasta igualar `target_comp`.
+   - Si el prefijo de 4 bytes BE es externo al blob (ej. `ActiveStomp.qml` en `0x1852310`, `raw=15288 B`, `z=2735 B`): recortar comentarios/espacios redundantes preservando el encabezado que busquen los verificadores, calcular `budget = target_raw_len - len(base) - 6`, rellenar con `\n/*` + `k` caracteres ASCII aleatorios de alta entropía (sin `*/`) + `(budget - k)` espacios + `*/\n`, y hacer búsqueda binaria sobre `k` (y barrido de semilla) hasta que **simultáneamente** `len(raw) == target_raw_len` y `len(zlib.compress(raw, level)) == target_comp`. Si no, `qUncompress()` rechazará la descompresión.
 4. Invalidar el bytecode precompilado de Qt Quick Compiler (QV4) alterando la firma mágica (`qv4cdata` $\to$ `qv4xdata`) o el nombre del archivo registrado (`/ActiveStomp` $\to$ `/XctiveStomp`), forzando a Qt a recompilar el archivo QML modificado desde el árbol RCC en tiempo de arranque.
 
 ### C. Mapeo de Nombres en QML para Evitar Errores de Recurso
-- Si se renombra un modelo en la tabla de cadenas de la base de datos o binario (ej. `"82 LEAD 800 Bright"` $\to$ `"82 LEAD 800 (NAM) "`), QML puede buscar la imagen con el nombre nuevo (`"82 LEAD 800 (NAM) .png"`).
-- Para evitar que la carga falle (`Image.Error`), aplicar un reemplazo en caliente en la propiedad `source` del elemento `Image` en QML:
+- Si se renombra o añade un modelo en la tabla de cadenas de la base de datos o binario (ej. `"82 LEAD 800 Bright"` $\to$ `"82 LEAD 800 (NAM) "`, o `"Wake Chorus"` sin `.png` propio en Qt RCC), QML buscará la imagen con el nombre nuevo (`"Wake Chorus.png"`) y fallará (`Image.Error`).
+- Para evitarlo en cadena de señal (`ActiveStomp.qml`) y preview (`BlockDetails.qml`), encadenar `.replace(...)` en la propiedad `source` del `Image`:
   ```qml
-  source: "../../Pages/ModuleEditors/img/Amp/" + signalChainModule.subTypeAmpFinal.replace(" (NAM) ", " Bright") + ".png"
+  source: "../../Pages/ModuleEditors/img/" + signalChainModule.typeProp.translator.string.replace(" 2", "").replace("Wake Chorus", "Chorus") + ".png"
   ```
 
 ---

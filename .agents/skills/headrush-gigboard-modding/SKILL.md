@@ -31,26 +31,32 @@ Read only the reference file relevant to your current task:
 Violating any of these causes silent bricks, infinite boot-splash loops, UI freezes, or audio glitches:
 
 1. **Dual Audio-Engine `DSPRegistry` Isolation:**
-   - `/usr/Evil/Evil` instantiates **two** separate `DSPRegistry` (`sl`) instances at startup. Any additive FX/module pointer stored in injected `.bss` **must be keyed per `sl`** (e.g., 4-entry `{owner_sl, mod_ptr}` table in `patch/trampoline_wake.S`). A single global slot makes Engine 2 overwrite and `unref` (`0x512144`) Engine 1's live `DSPModule*`.
+   - `/usr/Evil/Evil` instantiates **two** separate `DSPRegistry` (`sl`) instances at startup. Any additive FX/module pointer stored in injected `.bss` **must be keyed per `sl`** (e.g., 4-entry `{owner_sl, mod_ptr}` table at `.bss+8..+39` in `patch/trampoline_wake.S`). A single global slot makes Engine 2 overwrite and `unref` (`0x512144`) Engine 1's live `DSPModule*`. All runtime `DSPModule` lookups (`0x3a5f30` activate, `0x3aaa68` preset apply, and detour #25 `0x3a653c` FX-slot assignment) must resolve through this per-`sl` table.
 2. **Itanium ABI 36-Byte Virtual-Base Vtable Prefix:**
    - Cloned `DSPModule<T>` and `Engine` vtables passed to `0x512144` (`unref`/destroy) read `[vtable - 36]` (`vbase_offset`, word `[-9]`). Always copy all **36 negative bytes `[-9..-1]`** (8 zero words + RTTI `typeinfo*` at `-4`), never just `[-2..-1]` (8 bytes).
 3. **Scope `LD_PRELOAD` Strictly to `/usr/Evil/Evil`:**
    - `core/launcher_script.c` injects `systemd-inhibit --what=handle-power-key env LD_PRELOAD=/usr/Evil/libnam_preload.so NAM_HOOK_SLOT_* /usr/Evil/Evil`. Exporting `LD_PRELOAD` or `NAM_HOOK_SLOT_*` shell-wide preloads into `systemd-inhibit` or child helpers and segfaults on Evil-only `.bss` addresses (`running_inside_evil()` guards against child inheritance too).
 4. **Refuse-Rather-Than-Guess ELF Patching & Fixed-Size RCC Mutations:**
    - Every detour in `core/elf_patch.c` and QML/PNG replacement validates exact expected bytes first.
-   - Embedded Qt RCC resources (`ActiveStomp.qml`, `GlobalSettings.qml`, Dev QMLs, PNGs) **must preserve exact compressed byte length** (`zlib` comment salt or PNG ancillary `paDd` chunk), and precompiled QV4 bytecode must be invalidated (`qv4cdata` -> `qv4xdata` or unit path rename) so Qt reloads the patched QML from RCC.
+   - Embedded Qt RCC resources must obey exact payload lengths and invalidate precompiled QV4 bytecode (`qv4cdata` -> `qv4xdata` or unit path rename) so Qt reloads patched QML from RCC:
+     - `ActiveStomp.qml` (`0x1852310`, `ACTIVE_STOMP_PATCH`): **dual-length invariant** — must preserve **both** `2735` B compressed AND `15288` B uncompressed (plus the top `Item { id: activeStomp\n\tfunction ampImg(s)` header) because its 4-byte BE `qUncompress()` length prefix at `0x185230c` is outside `ACTIVE_STOMP_PATCH`.
+     - `BlockDetails.qml` (`0x1861fcd`, `BLOCK_DETAILS_QML_PATCH`): `4624` B total = 4-byte BE uncompressed length prefix + `4620` B zlib stream.
+     - PNG assets: preserve exact byte size via ancillary `paDd` chunk before `IEND`.
 5. **Real-Time Audio Callback Safety (`patch/nam_hook.cpp`):**
    - Zero heap allocations, zero blocking mutexes, zero file I/O on the DSP audio thread (`nam_process_*`). Background threads load NAM models and run `NamLoadCalibrator`; audio threads swap via lock-free atomics + raised-cosine crossfades and read `DspEnhanceConfig` via double-buffered atomic snapshots.
 6. **Clean Working `.exe` Releases & Rollback Safety:**
    - Preserve backup branch `backup/pre-reactive-load` (`e0ff967`) and tag `backup-pre-reactive-load`.
    - Never commit `scratch/`, `firmware_rootfs/`, `build-wsl.zip`, or `.exe` binaries.
    - Always strip the PE32 Authenticode Security directory after swapping `Update.img` in a 7-Zip SFX `.exe`, then verify `7z t` and byte-exact `Update.img` SHA-256 extraction.
+7. **Dedicated `ProxyParam` Vector & `[r4+120]` Slot Protection for Additive FX:**
+   - Every additive FX registered via `0x55e38c` (`fxmap_insert`) and `0x55b8cc` (`fxdir_insert`) must use a dedicated zero-initialized 12-byte `std::vector<ProxyParam*>` in `.bss` (never reuse a template FX vector like `[sp+0x1f8]`), otherwise `0x55b8cc` pairs the new FX's proxies against subsequent FXs' parameter names and `/Engine/Patch/<FX>/*` falls back to 104-byte blank placeholder params in `0x4c6fa8`.
+   - `stub_fxmap_add` must also save, zero, and restore `[r4+120][168]` (which holds `'Input'` in Evil's 171-slot internal array `0..170`) around calling `0x55e38c(..., fx_id=168)` so `0x55e4b0` does not `unref` `'Input'`.
 
 ## Standard End-to-End Flow
 
 1. Edit DSP (`patch/*`) or ELF/pipeline code (`core/*`).
 2. Validate DSP math & edge cases with the 6 host C++ tests (and ASan/UBSan on new DSP modules).
-3. Rebuild ARM blobs in WSL via `scripts/build_blobs_native.sh` (using Bootlin `/opt/toolchain/bin`).
-4. Rebuild `gui-core-cli-wake-chorus` via CMake and generate `scratch/Update_triple_crown_dev_test.img`.
-5. Run `scratch/verify_patched_img.py` (7/7 checks) and `verify_wake_detours.py` (24/24 detours + 36-byte vtable prefix).
+3. Rebuild ARM blobs in WSL via `scripts/build_blobs_native.sh` (or assemble single changed `.S` stubs directly and `touch` unchanged blobs to skip Docker rebuilds).
+4. Rebuild `gui-core-cli-wake-chorus` via CMake and generate `scratch/Update_triple_crown_dev_test.img` (`--model gigboard --instances 4`).
+5. Run `scratch/verify_patched_img.py` (7/7 checks) and `verify_wake_detours.py` (`25/25` detours, 36-byte vtable prefixes, `wake_proxy_vec`/Input-guard, QML artwork decompression, 8 preset seeders, and `e2fsck -fn`).
 6. Repack `release/HeadRush gigboard Firmware Updater (NAM + Reactive Load + Wake Chorus).exe`, strip PE Authenticode, and verify `7z t` + round-trip `Update.img` SHA-256.
