@@ -178,6 +178,9 @@ stub_modmenu_push:
     pop {r4, r5, r6, pc}
 
 // [6] FX name->(id,cat) map @ 0x5bd9ec: run stock Chorus (71,7) + add Wake Chorus (168,7)
+// Uses dedicated wake_proxy_vec (.bss+40 = hdr_wake_dspmodule_ptr_slot + 32) so Wake Chorus
+// ProxyParam* entries do not append to Chorus's vector, and saves/restores [r4+120][168]
+// (stock 'Input' group pointer) while keeping Wake Chorus's ParamGroup* at .bss+52.
 stub_fxmap_add:
     push {r4, r5, r6, r7, r8, lr}
     sub sp, sp, #16                // +40 total; caller sp = sp+40
@@ -195,6 +198,11 @@ stub_fxmap_add:
     adr r1, str_wake_chorus
     ldr ip, addr_cxx11_str_ctor
     blx ip
+    // Preserve [r4 + 120][168] ('Input') and zero it so 0x55e4b0 does not release 'Input'
+    ldr r8, [r4, #120]
+    ldr r6, [r8, #(168 * 4)]
+    mov r3, #0
+    str r3, [r8, #(168 * 4)]
     mov r3, #7
     str r3, [sp, #0]
     mov r3, #168
@@ -202,11 +210,17 @@ stub_fxmap_add:
     mov r0, r4
     add r1, sp, #40
     add r1, r1, #864
-    add r3, sp, #40
-    ldr r2, [r3, #0x1f8]           // reuse Chorus controller/icon entry
+    ldr r2, hdr_wake_dspmodule_ptr_slot
+    add r2, r2, #32                // .bss+40: dedicated wake_proxy_vec
     ldr r3, addr_str_modulation_bss
     ldr ip, addr_fxmap_insert
     blx ip
+    // Save Wake Chorus ParamGroup* (.bss+52) and restore [r4 + 120][168] ('Input')
+    ldr r8, [r4, #120]
+    ldr r3, [r8, #(168 * 4)]
+    str r6, [r8, #(168 * 4)]
+    ldr r7, hdr_wake_dspmodule_ptr_slot
+    str r3, [r7, #44]
     // Replay replaced insn @ 0x5bd9f4: ldr r0, [caller_sp + 0x360]
     add r3, sp, #40
     ldr r0, [r3, #0x360]
@@ -227,7 +241,8 @@ stub_fxdir_add:
     adr r1, str_wake_chorus_dir
     ldr ip, addr_cxx11_str_ctor
     blx ip
-    mov r0, r4
+    ldr r0, hdr_wake_dspmodule_ptr_slot
+    add r0, r0, #32                // .bss+40: dedicated wake_proxy_vec
     ldr r1, addr_str_modulation_bss
     add r2, sp, #32
     add r2, r2, #864

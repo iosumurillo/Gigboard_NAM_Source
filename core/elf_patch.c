@@ -534,8 +534,9 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   uint32_t eng_vt_bytes = kEngChorusVtWords * 4u;
   uint32_t total_cave_bytes = (uint32_t)stub_len + dsp_vt_bytes + eng_vt_bytes;
   ElfCaveAlloc alloc;
-  /* Reserve 40 B in .bss: +0 proc_slot, +4 ui_slot, +8..+39 4x {owner_sl, dspmod_ptr}. */
-  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 40u, &alloc, err, err_size))
+  /* Reserve 56 B in .bss: +0 proc_slot, +4 ui_slot, +8..+39 4x {owner_sl, dspmod_ptr},
+   * +40..+51 wake_proxy_vec (std::vector<ProxyParam*>), +52..+55 wake_param_group_ptr. */
+  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 56u, &alloc, err, err_size))
     return false;
 
   uint32_t proc_slot = alloc.bss_vaddr;
