@@ -478,6 +478,7 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
       {0x3b69f8u, 0x54u, 3u, true,  {0xe3083d28u, 0xe3403181u, 0xe7932106u, 0u}},
       {0x3c2314u, 0x58u, 3u, false, {0xe2844001u, 0xe35400a8u, 0x0a000011u, 0u}},
       {0x3c2334u, 0x5cu, 3u, true,  {0xe3093418u, 0xe3403181u, 0xe7932104u, 0u}},
+      {0x3a653cu, 0x80u, 4u, true,  {0xe3580000u, 0xe58d301cu, 0xe0843103u, 0xe593a154u}},
   };
   static const WakeWordPatchSpec kBoundsPatches[] = {
       {0x3ed6c8u, 0xe35200a2u, 0xe35200a3u},

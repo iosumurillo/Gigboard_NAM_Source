@@ -50,6 +50,7 @@ hdr_modfac_sentinel:           .word 0 // +0x70: sentinel before hdr_modfac_92
 hdr_modfac_92:                 .word 92 // +0x74: ModFac ID = 92
 hdr_wake_dspmodule_ptr_slot:   .word 0 // +0x78: .bss+8 -> Wake Chorus DSPModule* (before str VA)
 hdr_str_wake_chorus_offset:    .word (str_wake_chorus - _start) // +0x7c: rel offset -> patcher converts to VA!
+    b stub_dspmod_3a653c           // +0x80: [24] DSPModule slot assign @ 0x3a653c
 
 // [0] WakeChorusEngine::process (8 args on entry, tail-call through hook_slot)
 wake_process_trampoline:
@@ -524,3 +525,29 @@ addr_3c2368:               .word 0x003c2368
 addr_3c2320:               .word 0x003c2320
 addr_3c2324:               .word 0x003c2324
 addr_unk9418:              .word 0x01819418
+
+// [24] DSPModule slot assign @ 0x3a653c (replaces cmp r8,#0; str r3,[sp,#28]; add r3,r4,r3,lsl #2; ldr sl,[r3,#340])
+stub_dspmod_3a653c:
+    str r3, [sp, #28]
+    cmp r6, #168
+    beq 1f
+    add r3, r4, r3, lsl #2
+    ldr sl, [r3, #340]
+    cmp r8, #0
+    bx lr
+1:
+    ldr r2, hdr_wake_dspmodule_ptr_slot
+    mov r3, #4
+    ldr sl, [r2, #4]               // fallback: entry[0].mod_ptr
+2:
+    ldr ip, [r2], #8
+    cmp ip, #0
+    beq 3f
+    cmp ip, r4
+    ldreq sl, [r2, #-4]
+    beq 3f
+    subs r3, r3, #1
+    bne 2b
+3:
+    cmp r8, #0                     // restore CPSR flags for 0x3a654c: beq 0x3a65e8
+    bx lr
