@@ -97,8 +97,8 @@ modfac_case92:
     ldr pc, addr_modfac_tail
 
 // [3] DSPRegistry loop 1 @ 0x5d8cc4: execute extra iteration for (ModFac=92, "Wake Chorus")
-// Stores resulting DSPModule* into .bss+8 via r7 = hdr_wake_dspmodule_ptr_slot - 4
-// so stock sl + 0x154..0x3ec is not overflowed.
+// Uses a 4-entry {owner_sl, mod_ptr} table at hdr_wake_dspmodule_ptr_slot (.bss+8..+39)
+// so dual audio-engine DSPRegistry instances never overwrite or release each other's DSPModule*.
 stub_dspreg_loop1:
     adr r3, hdr_modfac_92
     cmp r6, r3
@@ -106,10 +106,21 @@ stub_dspreg_loop1:
     ldr r3, addr_modfac_tbl_end
     cmp r6, r3
     ldrne pc, addr_dspreg_loop1_body
-    // Finished stock index 166; set r6, r7 (-4), and r8 (-4) to feed ModFac 92 + "Wake Chorus"
-    adr r6, hdr_modfac_sentinel
+    // Finished stock index 166; claim/match per-DSPRegistry (sl = r10) slot, then feed ModFac 92
     ldr r7, hdr_wake_dspmodule_ptr_slot
-    sub r7, r7, #4
+    mov r2, #4
+1:
+    ldr r3, [r7]
+    cmp r3, #0
+    cmpne r3, sl
+    beq 2f
+    add r7, r7, #8
+    subs r2, r2, #1
+    bne 1b
+    sub r7, r7, #8                 // table-full fallback -> reuse entry 3
+2:
+    str sl, [r7]                   // [r7, #4] is mod_ptr; 0x5d8ca8 does ldr r0, [r7, #4]!
+    adr r6, hdr_modfac_sentinel
     adr r8, hdr_wake_dspmodule_ptr_slot // +4 is +0x7c (patched to VA of "Wake Chorus")!
     ldr pc, addr_dspreg_loop1_body
 
@@ -396,9 +407,20 @@ stub_dspmod_activate:
     push {lr}
     ldr pc, addr_3a5f3c
 1:
-    ldr r0, hdr_wake_dspmodule_ptr_slot
-    ldr r0, [r0]
-    cmp r0, #0
+    ldr r3, hdr_wake_dspmodule_ptr_slot
+    mov r2, #4
+    ldr r1, [r3, #4]               // fallback: entry[0].mod_ptr
+2:
+    ldr ip, [r3], #8
+    cmp ip, #0
+    beq 3f
+    cmp ip, r0
+    ldreq r1, [r3, #-4]
+    beq 3f
+    subs r2, r2, #1
+    bne 2b
+3:
+    movs r0, r1
     bxeq lr
     mov r1, #1
     mov r2, #0
@@ -418,8 +440,19 @@ stub_dspmod_3aaa68:
 1:
     cmp r3, #0
     ldrne pc, addr_3aaa7c
-    ldr r0, hdr_wake_dspmodule_ptr_slot
-    ldr r0, [r0]
+    ldr r1, hdr_wake_dspmodule_ptr_slot
+    mov r2, #4
+    ldr r0, [r1, #4]               // fallback: entry[0].mod_ptr
+2:
+    ldr r3, [r1], #8
+    cmp r3, #0
+    beq 3f
+    cmp r3, r4
+    ldreq r0, [r1, #-4]
+    beq 3f
+    subs r2, r2, #1
+    bne 2b
+3:
     cmp r0, #0
     ldreq pc, addr_3aaef0
     ldr r3, [r0]

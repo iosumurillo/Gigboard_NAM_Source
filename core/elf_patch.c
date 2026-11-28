@@ -389,19 +389,22 @@ static bool verify_and_read_wake_vtable(const uint8_t* data, size_t data_len, ui
                                         uint32_t slot_idx, uint32_t expected_slot, uint32_t* out_start_fo, char* err,
                                         size_t err_size)
 {
-  if (vt_va < VADDR_BASE + 8u)
+  /* Itanium ABI virtual-base class vtables carry a 9-word (36-byte) negative prefix
+   * [-9..-1] (vbase_offset at -36, top_offset at -8, RTTI typeinfo* at -4). */
+  static const uint32_t kWakeVtPrefixBytes = 36u;
+  if (vt_va < VADDR_BASE + kWakeVtPrefixBytes)
   {
     set_err(err, err_size, "REFUSING: Wake Chorus vtable VA 0x%x below ELF base", vt_va);
     return false;
   }
-  uint32_t start_fo = (vt_va - 8u) - VADDR_BASE;
+  uint32_t start_fo = (vt_va - kWakeVtPrefixBytes) - VADDR_BASE;
   uint64_t byte_len = (uint64_t)total_words * 4u;
   if ((uint64_t)start_fo + byte_len > data_len)
   {
     set_err(err, err_size, "REFUSING: Wake Chorus vtable @ 0x%x out of bounds", vt_va);
     return false;
   }
-  uint32_t got = rd32(data, (size_t)start_fo + 8u + (size_t)slot_idx * 4u);
+  uint32_t got = rd32(data, (size_t)start_fo + kWakeVtPrefixBytes + (size_t)slot_idx * 4u);
   if (got != expected_slot)
   {
     set_err(err, err_size, "REFUSING: Wake Chorus vtable @ 0x%x slot[%u] holds 0x%08x, expected 0x%08x", vt_va,
@@ -432,11 +435,12 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
     return false;
   }
 
+  static const uint32_t kWakeVtPrefixBytes = 36u;
   static const uint32_t kDspChorusVtVa = 0x017de434u;
-  static const uint32_t kDspChorusVtWords = 31u; /* [-2..+28] = 124 B */
+  static const uint32_t kDspChorusVtWords = 38u; /* [-9..+28] = 152 B */
   static const uint32_t kDspChorusSlot19Fn = 0x00289de8u;
   static const uint32_t kEngChorusVtVa = 0x017eba54u;
-  static const uint32_t kEngChorusVtWords = 28u; /* [-2..+24] + 1 pad word = 112 B */
+  static const uint32_t kEngChorusVtWords = 35u; /* [-9..+25] = 140 B */
   static const uint32_t kEngChorusSlot8Fn = 0x002df3c0u;
 
   uint32_t dsp_vt_fo = 0u;
@@ -529,7 +533,8 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   uint32_t eng_vt_bytes = kEngChorusVtWords * 4u;
   uint32_t total_cave_bytes = (uint32_t)stub_len + dsp_vt_bytes + eng_vt_bytes;
   ElfCaveAlloc alloc;
-  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 12u, &alloc, err, err_size))
+  /* Reserve 40 B in .bss: +0 proc_slot, +4 ui_slot, +8..+39 4x {owner_sl, dspmod_ptr}. */
+  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 40u, &alloc, err, err_size))
     return false;
 
   uint32_t proc_slot = alloc.bss_vaddr;
@@ -538,16 +543,16 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
 
   uint32_t dsp_vt_off = alloc.cave_off + (uint32_t)stub_len;
   uint32_t eng_vt_off = dsp_vt_off + dsp_vt_bytes;
-  uint32_t dsp_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + 8u;
-  uint32_t eng_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + dsp_vt_bytes + 8u;
+  uint32_t dsp_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + kWakeVtPrefixBytes;
+  uint32_t eng_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + dsp_vt_bytes + kWakeVtPrefixBytes;
 
   memcpy(data + alloc.cave_off, stub_bin, stub_len);
   memcpy(data + dsp_vt_off, data + dsp_vt_fo, dsp_vt_bytes);
   memcpy(data + eng_vt_off, data + eng_vt_fo, eng_vt_bytes);
 
   /* Redirect cloned vtable slots [19] (Engine factory) and [8] (process). */
-  wr32(data, (size_t)dsp_vt_off + 8u + 19u * 4u, alloc.cave_vaddr + 0x04u);
-  wr32(data, (size_t)eng_vt_off + 8u + 8u * 4u, alloc.cave_vaddr + 0x00u);
+  wr32(data, (size_t)dsp_vt_off + kWakeVtPrefixBytes + 19u * 4u, alloc.cave_vaddr + 0x04u);
+  wr32(data, (size_t)eng_vt_off + kWakeVtPrefixBytes + 8u * 4u, alloc.cave_vaddr + 0x00u);
 
   /* Populate stub header words (+0x60..+0x7c). */
   wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
