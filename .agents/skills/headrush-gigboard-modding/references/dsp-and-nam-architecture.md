@@ -18,7 +18,7 @@
 - Never allocate, lock a contended mutex, or touch disk in `nam_process_*`.
 - Maintain strict **per-instance state isolation** keyed by `this_` (instance pool) so dual signal chains (`Evil`'s two engines or multiple Cab/IR blocks) never share filter/delay history and never corrupt channel buffers.
 - Flush subnormals explicitly (`sanitize_sample`, `denormalFloor = 1e-18f` / `1e-24f` in `dsp_common.h` and `ReactiveLoadSimulator.h`) so tails never trigger ARM VFP/NEON slow paths or CPU spikes.
-- Check the bypassed flag (`bypass != 0`) immediately for dry passthrough.
+- Check the bypassed flag (`*(this_ + 0x26b) != 0`, where `0 = ACTIVE/ON` and `!= 0 = BYPASSED/OFF`) immediately for dry passthrough.
 
 ---
 
@@ -75,10 +75,12 @@ Applied post-Cab (`nam_process_cab`) and post-IR (`nam_process_ir`) so **every r
 
 ---
 
-## 5. Wake Chorus DSP (`patch/dsp_wake_chorus.h`)
+## 5. Wake Chorus DSP (`patch/dsp_wake_chorus.h` + `nam_process_wake_chorus`)
 
-- **8-voice quadrature-phase chorus/vibrato:** Staggered base delays `{5.3, 7.1, 8.9, 10.7, 12.6, 14.3, 16.1, 18.2} ms`, Hermite 4-point delay interpolation (`read_delay_hermite`), BBD band-limiting (`95 Hz` HPF .. `6.2 kHz` LPF), smoothly morphing to **pure 8-voice vibrato** (`dry -> 0`) at `Mix = 1.0`.
-- **Parallel clean polyphonic sub-octave (`-1 oct`):** WOLA grain pitch-shifter (`34 ms` grain) filtered (`32 Hz .. 1850 Hz`) blended cleanly via the `Octave` knob.
+- **ChorusEngine ABI & Bypass Polarity:** `+0x26b` is the **bypass** byte (`0 = ACTIVE / ON`, `non-zero = BYPASSED / OFF` — verified in `ChorusEngine::process` `0x2df424` and `AnxietyOD::process`). Alt-bus routing uses `+0x2bf` + `(*flags & 0x04000000)`. When stereo output is produced (`out_r != nullptr`), `nam_process_wake_chorus` must set `*flags = (*flags & ~0x00ff0000u) | 0x00020000u` so HeadRush's downstream graph accepts stereo from mono or stereo inputs.
+- **8-Voice Multi-Tap & 4 Asymmetric LFOs:** Single shared `8192`-sample circular delay buffer with Hermite 4-point cubic interpolation and 8 non-uniform prime/golden base delays `{6.13, 8.27, 10.91, 13.73, 16.97, 20.53, 24.11, 27.97} ms` (`6..28 ms`). Four non-integer-ratio (`1.00x, 1.13x, 1.29x, 1.47x`) hybrid sine-triangle LFOs sweep `0.15..6.0 Hz` (`Rate`, `±0..3.5 ms` `Depth`), each driving a `+1 / -1` polarity pair panned across `[-1.0, +0.7, -0.4, +0.15, -0.15, +0.4, -0.7, +1.0]` with constant-power stereo panning.
+- **Filtered Analog Flip-Flop Sub-Octave (`-1 oct`):** Parallel Schmitt zero-crossing flip-flop divider behind a `420 Hz` pre-LPF, `350 Hz` soft-resonant LPF (`Q=1.15`), `4 ms / 85 ms` envelope follower, `tanh` saturation, and `60 Hz HPF .. 800 Hz LPF` conditioning; blended by `Octave` (`0..1`) with `0.20x` injection into the chorus buffer.
+- **BBD Conditioning & Mix Balance:** Chorus bus passes `100 Hz HPF -> 5.8 kHz 2nd-order LPF -> mild tanh warmth`; `Mix` sweeps equal-power Dry/Wet from `100% Dry` (`0%`) to `100% Wet` pure 8-voice vibrato/ensemble (`100%`) with 1-pole (`25 Hz`) parameter smoothing and a `64`-sample clickless engage ramp.
 
 ---
 
