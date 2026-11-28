@@ -59,10 +59,10 @@ Build and run all 6 host tests (use `-fsanitize=address,undefined` when changing
    Confirms 7/7 checks: 63-amp `BuildAmpNameList`, 95 Triple Crown patches, AMP PNGs, `ShowCPUTime` + `EnableDevAccess`, compressed QML sizes/contents, uncompressed Dev QMLs + 6 QV4 invalidations, and Custom UI stub slots.
 2. **Wake Chorus Detour, Param Bridge, QML, Preset & Ext4 Verifier:**
    Confirms in `/usr/Evil/Evil`, `/usr/Evil/Scripts/evil`, and extracted `rootfs.ext4`:
-   - All **25/25** Wake Chorus `movw/movt/bx|blx` detours match `stub_base + veneer_off` (including `#25` at `0x3a653c` -> `stub_base + 0x80`).
+   - All **26/26** Wake Chorus `movw/movt/bx|blx` detours match `stub_base + veneer_off` (including `#25` at `0x3a653c` -> `+0x80` and `#26` at `0x3d47b0` -> `+0x84`).
    - All 3 `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698`).
    - Stub header words `+0x60..+0x7c` (`proc_slot`, `ui_slot`, `dsp_vt`, `eng_vt`, `sentinel == 0`, `modfac == 92`, `dspmod_slot == proc_slot + 8`, `"Wake Chorus\0"` string VA).
-   - Dedicated `wake_proxy_vec` (`.bss+40`) in `stub_fxmap_add` (`add r2, r2, #32`) & `stub_fxdir_add` (`add r0, r0, #32`) and `[r4+120][168]` `'Input'` save/restore (`ldr r6, [r8, #672]`).
+   - Dedicated `wake_proxy_vec` (`.bss+40`) in `stub_fxmap_add` (`add r2, r2, #32`), `stub_fxdir_add` (`add r0, r0, #32`), & `stub_proxy_engine_switch` (`0x00578684`), plus `[r4+120][168]` `'Input'` save/restore (`ldr r6, [r8, #672]`).
    - **36-byte vtable negative prefix (`[-9..-1]`):** `[vt - 36 .. vt - 8]` are all zero words and `[vt - 4]` matches stock RTTI `typeinfo*` (`0x017D9EF4` for `DSPModule`, `0x017E9830` for `Engine`).
    - Patched `dsp_vt[19]` == `stub_base + 0x04`, `eng_vt[8]` == `stub_base + 0x00`, and launcher `env` vars match `proc_slot` / `ui_slot`.
    - Decompressed `ActiveStomp.qml` (`15288` B) and `BlockDetails.qml` contain `.replace("Wake Chorus", "Chorus")`, all 8 `_write_wc` Wake Chorus `.block` presets appear in `/usr/Evil/Scripts/evil`, and `e2fsck -fn` on rootfs exits `0`.

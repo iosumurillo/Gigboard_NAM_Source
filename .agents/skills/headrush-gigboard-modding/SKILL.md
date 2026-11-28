@@ -51,6 +51,7 @@ Violating any of these causes silent bricks, infinite boot-splash loops, UI free
 7. **Dedicated `ProxyParam` Vector & `[r4+120]` Slot Protection for Additive FX:**
    - Every additive FX registered via `0x55e38c` (`fxmap_insert`) and `0x55b8cc` (`fxdir_insert`) must use a dedicated zero-initialized 12-byte `std::vector<ProxyParam*>` in `.bss` (never reuse a template FX vector like `[sp+0x1f8]`), otherwise `0x55b8cc` pairs the new FX's proxies against subsequent FXs' parameter names and `/Engine/Patch/<FX>/*` falls back to 104-byte blank placeholder params in `0x4c6fa8`.
    - `stub_fxmap_add` must also save, zero, and restore `[r4+120][168]` (which holds `'Input'` in Evil's 171-slot internal array `0..170`) around calling `0x55e38c(..., fx_id=168)` so `0x55e4b0` does not `unref` `'Input'`.
+   - **CRITICAL:** `ProxyParam` (`0x4d6c28`) stores Engine 1/2 endpoints in `[proxy+124][0..1]` (`0x55b8cc`) but forwards `getValue`/`setValue`/`isEnabled` through `[proxy+120]`, which initializes to `NULL`. `PatchEngine::selectActiveEngine` (`0x3d3a74`, called at boot `0x5c6480` and gapless rig switch `0x0bfcc0`) **must** invoke `0x578684` (`ProxyParam::selectActiveEngine` `0x4c69bc`) on `wake_proxy_vec` via detour #26 (`0x3d47b0` -> `stub_proxy_engine_switch`), otherwise controls remain blank/uneditable and `On` stays permanently bypassed.
 
 ## Standard End-to-End Flow
 
@@ -58,5 +59,5 @@ Violating any of these causes silent bricks, infinite boot-splash loops, UI free
 2. Validate DSP math & edge cases with the 6 host C++ tests (and ASan/UBSan on new DSP modules).
 3. Rebuild ARM blobs in WSL via `scripts/build_blobs_native.sh` (or assemble single changed `.S` stubs directly and `touch` unchanged blobs to skip Docker rebuilds).
 4. Rebuild `gui-core-cli-wake-chorus` via CMake and generate `scratch/Update_triple_crown_dev_test.img` (`--model gigboard --instances 4`).
-5. Run `scratch/verify_patched_img.py` (7/7 checks) and `verify_wake_detours.py` (`25/25` detours, 36-byte vtable prefixes, `wake_proxy_vec`/Input-guard, QML artwork decompression, 8 preset seeders, and `e2fsck -fn`).
+5. Run `scratch/verify_patched_img.py` (7/7 checks) and `verify_wake_detours.py` (`26/26` detours including `0x3d47b0` proxy active-engine switch, 36-byte vtable prefixes, `wake_proxy_vec`/Input-guard, QML artwork decompression, dedicated `Other.png` KokoroSW artwork vs untouched stock `Chorus.png`, 8 preset seeders, and `e2fsck -fn`).
 6. Repack `release/HeadRush gigboard Firmware Updater (NAM + Reactive Load + Wake Chorus).exe`, strip PE Authenticode, and verify `7z t` + round-trip `Update.img` SHA-256.

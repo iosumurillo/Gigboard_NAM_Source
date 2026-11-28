@@ -51,6 +51,7 @@ hdr_modfac_92:                 .word 92 // +0x74: ModFac ID = 92
 hdr_wake_dspmodule_ptr_slot:   .word 0 // +0x78: .bss+8 -> Wake Chorus DSPModule* (before str VA)
 hdr_str_wake_chorus_offset:    .word (str_wake_chorus - _start) // +0x7c: rel offset -> patcher converts to VA!
     b stub_dspmod_3a653c           // +0x80: [24] DSPModule slot assign @ 0x3a653c
+    b stub_proxy_engine_switch     // +0x84: [25] PatchEngine::selectActiveEngine tail @ 0x3d47b0
 
 // [0] WakeChorusEngine::process (8 args on entry, tail-call through hook_slot)
 wake_process_trampoline:
@@ -566,3 +567,22 @@ stub_dspmod_3a653c:
 3:
     cmp r8, #0                     // restore CPSR flags for 0x3a654c: beq 0x3a65e8
     bx lr
+
+// [25] PatchEngine::selectActiveEngine tail @ 0x3d47b0
+// Replaces: add r0,r0,#4; ldrd r4,[sp]; add sp,sp,#24; b 0x578684
+// Switches final stock vector (r6+0x8e4), then switches wake_proxy_vec (.bss+40)
+// so ProxyParam::[+120] binds at boot (0x5c6480) and on rig switch (0xbfcc0).
+stub_proxy_engine_switch:
+    add r0, r0, #4
+    ldr ip, addr_proxy_vec_switch
+    blx ip
+    ldr r0, hdr_wake_dspmodule_ptr_slot
+    add r0, r0, #32                // .bss+40: wake_proxy_vec
+    mov r1, r4                     // engine_idx
+    mov r2, r5                     // notify
+    ldrd r4, [sp, #0]              // restore saved {r4, r5}
+    ldr lr, [sp, #20]              // restore saved lr
+    add sp, sp, #24                // unwind 0x3d3a74 stack frame
+    ldr pc, addr_proxy_vec_switch  // tail-call 0x00578684(wake_proxy_vec, r1, r2)
+
+addr_proxy_vec_switch:     .word 0x00578684
