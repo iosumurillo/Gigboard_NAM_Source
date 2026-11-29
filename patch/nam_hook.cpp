@@ -82,6 +82,10 @@
 #include "dsp_cab_enhance.h"
 #include "dsp_wake_chorus.h"
 #include "dsp_rockstar_chorus.h"
+#include "dsp_tape_echo.h"
+#include "dsp_delay_2290.h"
+#include "dsp_bbd_delay.h"
+#include "dsp_hyper_luminal.h"
 
 namespace
 {
@@ -4932,11 +4936,24 @@ static void ensure_custom_ui_descs_initialized(const AmpUiSlot* stock_base)
 static pthread_mutex_t g_wake_ui_desc_mu = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<bool> g_wake_ui_desc_ready{false};
 static constexpr uint32_t kFxChorusTemplateId = 71u;
+static constexpr uint32_t kFxDyn3CompTemplateId = 13u;
+static constexpr uint32_t kFxTapeEchoTemplateId = 97u;
+static constexpr uint32_t kFxBbdDelayTemplateId = 103u;
+static constexpr uint32_t kFxDynDelayTemplateId = 105u;
 static constexpr uint32_t kFxWakeChorusId = 168u;
 static constexpr uint32_t kFxRockStarChorusId = 169u;
-static constexpr size_t kFxWakeChorusSlots = 6u; // Rate, Depth, Octave/Dimension, Mix, Sync, Null
+static constexpr uint32_t kFxSpaceTapeId = 170u;
+static constexpr uint32_t kFxDelay2290Id = 171u;
+static constexpr uint32_t kFxMemoryBbdId = 172u;
+static constexpr uint32_t kFxHyperLuminalId = 173u;
+static constexpr size_t kFxWakeChorusSlots = 6u;  // Rate, Depth, Octave/Dimension, Mix, Sync, Null
+static constexpr size_t kFxDelayUiMaxSlots = 18u; // Generous bound for TapeEcho / DynDelay / BBDDelay / Dyn3Comp + null
 static AmpUiSlot g_wake_ui_descs[kFxWakeChorusSlots]{};
 static AmpUiSlot g_rockstar_ui_descs[kFxWakeChorusSlots]{};
+static AmpUiSlot g_spacetape_ui_descs[kFxDelayUiMaxSlots]{};
+static AmpUiSlot g_delay2290_ui_descs[kFxDelayUiMaxSlots]{};
+static AmpUiSlot g_memorybbd_ui_descs[kFxDelayUiMaxSlots]{};
+static AmpUiSlot g_hyperluminal_ui_descs[kFxDelayUiMaxSlots]{};
 
 static float read_finite_float_clamped(const void* base, size_t offset, float lo, float hi, float fallback)
 {
@@ -4944,6 +4961,38 @@ static float read_finite_float_clamped(const void* base, size_t offset, float lo
   if (!std::isfinite(v))
     return fallback;
   return std::clamp(v, lo, hi);
+}
+
+static bool read_u8_flag(const void* base, size_t offset)
+{
+  return *(static_cast<const uint8_t*>(base) + offset) != 0u;
+}
+
+static void relabel_ui_prop(AmpUiSlot* slots, size_t max_slots, const char* prop, const UiLabelSet& labels)
+{
+  for (size_t s = 0; s + 1u < max_slots && slots[s].prop_name != nullptr; ++s)
+  {
+    if (std::strcmp(slots[s].prop_name, prop) == 0)
+    {
+      apply_ui_labels(slots[s], labels);
+      return;
+    }
+  }
+}
+
+static void copy_fx_ui_desc_table(const AmpUiSlot* const* stock_fx_tbl, uint32_t template_id, AmpUiSlot* dst,
+                                  size_t max_slots)
+{
+  std::memset(dst, 0, max_slots * sizeof(AmpUiSlot));
+  const AmpUiSlot* tpl = stock_fx_tbl[template_id];
+  if (!tpl)
+    return;
+  for (size_t s = 0; s + 1u < max_slots; ++s)
+  {
+    if (!tpl[s].prop_name && !tpl[s].label_full)
+      break;
+    dst[s] = tpl[s];
+  }
 }
 
 static void ensure_wake_ui_desc_initialized(const AmpUiSlot* const* stock_fx_tbl)
@@ -4968,10 +5017,87 @@ static void ensure_wake_ui_desc_initialized(const AmpUiSlot* const* stock_fx_tbl
       // RockStar: Slot 2 Feedback -> Dimension; Slot 3 Mix/Width -> Mix.
       apply_ui_labels(g_rockstar_ui_descs[2], {"Dimension", "Dimension", "Dimension", "", "Dim"});
       apply_ui_labels(g_rockstar_ui_descs[3], {"Mix", "Mix", "Mix", "", "Mix"});
+
+      // Space Tape (from Tape Echo 97)
+      copy_fx_ui_desc_table(stock_fx_tbl, kFxTapeEchoTemplateId, g_spacetape_ui_descs, kFxDelayUiMaxSlots);
+      relabel_ui_prop(g_spacetape_ui_descs, kFxDelayUiMaxSlots, "RecordLevel",
+                      {"Tape Age", "Tape Age", "Age", "Tape", "Age"});
+      relabel_ui_prop(g_spacetape_ui_descs, kFxDelayUiMaxSlots, "HeadTilt", {"Heads", "Heads", "Heads", "", "Heads"});
+      relabel_ui_prop(g_spacetape_ui_descs, kFxDelayUiMaxSlots, "Wow",
+                      {"Wow/Flut", "Wow/Flut", "Wow", "Wow", "Flut"});
+      relabel_ui_prop(g_spacetape_ui_descs, kFxDelayUiMaxSlots, "Hiss",
+                      {"Crinkle", "Crinkle", "Crinkle", "", "Crinkle"});
+
+      // 2290 Dynamic (from Dyn Delay 105)
+      copy_fx_ui_desc_table(stock_fx_tbl, kFxDynDelayTemplateId, g_delay2290_ui_descs, kFxDelayUiMaxSlots);
+      relabel_ui_prop(g_delay2290_ui_descs, kFxDelayUiMaxSlots, "Stereo",
+                      {"Ping-Pong", "Ping-Pong", "P-Pong", "Ping", "Pong"});
+      relabel_ui_prop(g_delay2290_ui_descs, kFxDelayUiMaxSlots, "Width",
+                      {"Mod Depth", "Mod Depth", "ModDep", "Mod", "Depth"});
+      relabel_ui_prop(g_delay2290_ui_descs, kFxDelayUiMaxSlots, "EnvFbk",
+                      {"Mod Rate", "Mod Rate", "ModRt", "Mod", "Rate"});
+      relabel_ui_prop(g_delay2290_ui_descs, kFxDelayUiMaxSlots, "EnvMix",
+                      {"Ducking", "Ducking", "Duck", "", "Duck"});
+      relabel_ui_prop(g_delay2290_ui_descs, kFxDelayUiMaxSlots, "EnvRate",
+                      {"Release", "Release", "Rel", "", "Release"});
+
+      // Memory BBD (from BBD Delay 103)
+      copy_fx_ui_desc_table(stock_fx_tbl, kFxBbdDelayTemplateId, g_memorybbd_ui_descs, kFxDelayUiMaxSlots);
+      relabel_ui_prop(g_memorybbd_ui_descs, kFxDelayUiMaxSlots, "InputGain",
+                      {"Comp/Drv", "Comp/Drv", "Drive", "Comp", "Drive"});
+      relabel_ui_prop(g_memorybbd_ui_descs, kFxDelayUiMaxSlots, "Hiss", {"DM-2 Mode", "DM-2", "DM-2", "DM-2", "Mode"});
+
+      // Hyper Luminal (from DynIII Comp 13)
+      copy_fx_ui_desc_table(stock_fx_tbl, kFxDyn3CompTemplateId, g_hyperluminal_ui_descs, kFxDelayUiMaxSlots);
+      relabel_ui_prop(g_hyperluminal_ui_descs, kFxDelayUiMaxSlots, "Threshold", {"Comp", "Comp", "Comp", "", "Comp"});
+      relabel_ui_prop(g_hyperluminal_ui_descs, kFxDelayUiMaxSlots, "Attack", {"Time", "Time", "Time", "", "Time"});
+      relabel_ui_prop(g_hyperluminal_ui_descs, kFxDelayUiMaxSlots, "Release", {"Blend", "Blend", "Blend", "", "Blend"});
+      relabel_ui_prop(g_hyperluminal_ui_descs, kFxDelayUiMaxSlots, "Knee", {"Mode/SC", "Mode", "Mode", "", "Mode"});
+      relabel_ui_prop(g_hyperluminal_ui_descs, kFxDelayUiMaxSlots, "Gain", {"Output", "Output", "Out", "", "Output"});
+
       g_wake_ui_desc_ready.store(true, std::memory_order_release);
     }
   }
   pthread_mutex_unlock(&g_wake_ui_desc_mu);
+}
+
+struct FxStereoIo
+{
+  const float* in_l = nullptr;
+  const float* in_r = nullptr;
+  float* out_l = nullptr;
+  float* out_r = nullptr;
+  bool bypassed = false;
+  bool trails = false;
+};
+
+static bool resolve_fx_stereo_io(void* this_, float** input, uint32_t numChannels, float** output, int32_t numFrames,
+                                 uint32_t* flags, FxStereoIo& io)
+{
+  if (!this_ || !input || !output || numFrames <= 0 || numChannels == 0 || !input[0])
+    return false;
+
+  const auto* self_bytes = static_cast<const uint8_t*>(this_);
+  io.bypassed = (*(self_bytes + 0x26bu) != 0u);
+  io.trails = (*(self_bytes + 0x2beu) != 0u);
+
+  const bool use_alt_bus =
+      (flags && ((*flags & 0x04000000u) != 0u) && (*(self_bytes + 0x2bfu) != 0u) && output[2] && output[3]);
+  float** out_bus = use_alt_bus ? (output + 2) : output;
+  io.out_l = out_bus[0];
+  io.out_r = (out_bus[1] && out_bus[1] != io.out_l) ? out_bus[1] : nullptr;
+  if (!io.out_l)
+    return false;
+
+  io.in_l = input[0];
+  io.in_r = (numChannels >= 2u && input[1]) ? input[1] : io.in_l;
+  return true;
+}
+
+static inline void advertise_fx_stereo_out(const FxStereoIo& io, uint32_t* flags)
+{
+  if (io.out_r && flags)
+    *flags = (*flags & ~0x00ff0000u) | 0x00020000u;
 }
 
 } // namespace
@@ -5028,6 +5154,30 @@ extern "C" const void* nam_resolve_fx_ui_desc(uint32_t fx_id, const void* const*
     return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_rockstar_ui_descs)
                                                                 : static_cast<const void*>(tbl[kFxChorusTemplateId]);
   }
+  if (fx_id == kFxSpaceTapeId)
+  {
+    ensure_wake_ui_desc_initialized(tbl);
+    return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_spacetape_ui_descs)
+                                                                : static_cast<const void*>(tbl[kFxTapeEchoTemplateId]);
+  }
+  if (fx_id == kFxDelay2290Id)
+  {
+    ensure_wake_ui_desc_initialized(tbl);
+    return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_delay2290_ui_descs)
+                                                                : static_cast<const void*>(tbl[kFxDynDelayTemplateId]);
+  }
+  if (fx_id == kFxMemoryBbdId)
+  {
+    ensure_wake_ui_desc_initialized(tbl);
+    return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_memorybbd_ui_descs)
+                                                                : static_cast<const void*>(tbl[kFxBbdDelayTemplateId]);
+  }
+  if (fx_id == kFxHyperLuminalId)
+  {
+    ensure_wake_ui_desc_initialized(tbl);
+    return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_hyperluminal_ui_descs)
+                                                                : static_cast<const void*>(tbl[kFxDyn3CompTemplateId]);
+  }
 
   return tbl[fx_id];
 }
@@ -5036,45 +5186,20 @@ extern "C" void nam_process_wake_chorus(void* this_, uint32_t /*param2*/, float*
                                         float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
 {
   flush_denormals_to_zero();
-  if (!this_ || !input || !output || numFrames <= 0 || numChannels == 0 || !input[0])
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
     return;
-
-  // Cloned Chorus Engine ABI offsets (verified on Evil 2.7 Gigboard):
-  //   +0x26b (u8)  : bypass flag (0 = ACTIVE / ON, non-zero = BYPASSED / OFF)
-  //   +0x2bf (u8)  : alternate stereo output slot flag (output[2..3] when flags & 0x04000000)
-  //   +0x31c (f32) : sample rate (Hz)
-  //   +0x328 (f32) : Rate in Hz [0.1 .. 10.0] (both free-running and Sync BPM)
-  //   +0x334 (f32) : Depth [0 .. 1]
-  //   +0x348 (f32) : Feedback -> Octave [0 .. 1]
-  //   +0x354 (f32) : Mix/Width -> Mix [0 .. 1]
-  const auto* self_bytes = static_cast<const uint8_t*>(this_);
-  const bool bypassed = (*(self_bytes + 0x26bu) != 0u);
-  const bool use_alt_bus =
-      (flags && ((*flags & 0x04000000u) != 0u) && (*(self_bytes + 0x2bfu) != 0u) && output[2] && output[3]);
-
-  float** out_bus = use_alt_bus ? (output + 2) : output;
-  float* out_l = out_bus[0];
-  float* out_r = (out_bus[1] && out_bus[1] != out_l) ? out_bus[1] : nullptr;
-  if (!out_l)
-    return;
-
-  const float* in_l = input[0];
-  const float* in_r = (numChannels >= 2u && input[1]) ? input[1] : in_l;
 
   hr_dsp::WakeChorusInstance* inst = hr_dsp::wake_chorus_pool().try_get(this_);
-  if (bypassed || !inst)
+  if (io.bypassed || !inst)
   {
-    if (out_l != in_l)
-      std::memcpy(out_l, in_l, static_cast<size_t>(numFrames) * sizeof(float));
-    if (out_r && out_r != in_r)
-      std::memcpy(out_r, in_r, static_cast<size_t>(numFrames) * sizeof(float));
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
     if (inst && inst->was_active)
       inst->reset();
     return;
   }
 
   const float fs = read_finite_float_clamped(this_, 0x31cu, 44100.0f, 96000.0f, 48000.0f);
-  // HeadRush Chorus Rate slot stores 0.1..10.0 Hz logarithmically; map across Wake's 0.15..6.0 Hz sweep.
   const float rate_raw_hz = read_finite_float_clamped(this_, 0x328u, 0.10f, 10.0f, 0.50f);
   constexpr float kInvLog100 = 0.21714724095162588f; // 1.0 / ln(100.0)
   const float rate01 = std::clamp(std::log(rate_raw_hz * 10.0f) * kInvLog100, 0.0f, 1.0f);
@@ -5087,40 +5212,22 @@ extern "C" void nam_process_wake_chorus(void* this_, uint32_t /*param2*/, float*
   p.octave = read_finite_float_clamped(this_, 0x348u, 0.0f, 1.0f, 0.0f);
   p.mix = read_finite_float_clamped(this_, 0x354u, 0.0f, 1.0f, 0.50f);
 
-  inst->process_block(in_l, in_r, out_l, out_r, numFrames, p, fs, false);
-
-  if (out_r && flags)
-    *flags = (*flags & ~0x00ff0000u) | 0x00020000u;
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, p, fs, false);
+  advertise_fx_stereo_out(io, flags);
 }
 
 extern "C" void nam_process_rockstar_chorus(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
                                             float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
 {
   flush_denormals_to_zero();
-  if (!this_ || !input || !output || numFrames <= 0 || numChannels == 0 || !input[0])
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
     return;
-
-  const auto* self_bytes = static_cast<const uint8_t*>(this_);
-  const bool bypassed = (*(self_bytes + 0x26bu) != 0u);
-  const bool use_alt_bus =
-      (flags && ((*flags & 0x04000000u) != 0u) && (*(self_bytes + 0x2bfu) != 0u) && output[2] && output[3]);
-
-  float** out_bus = use_alt_bus ? (output + 2) : output;
-  float* out_l = out_bus[0];
-  float* out_r = (out_bus[1] && out_bus[1] != out_l) ? out_bus[1] : nullptr;
-  if (!out_l)
-    return;
-
-  const float* in_l = input[0];
-  const float* in_r = (numChannels >= 2u && input[1]) ? input[1] : in_l;
 
   hr_dsp::RockStarChorusInstance* inst = hr_dsp::rockstar_chorus_pool().try_get(this_);
-  if (bypassed || !inst)
+  if (io.bypassed || !inst)
   {
-    if (out_l != in_l)
-      std::memcpy(out_l, in_l, static_cast<size_t>(numFrames) * sizeof(float));
-    if (out_r && out_r != in_r)
-      std::memcpy(out_r, in_r, static_cast<size_t>(numFrames) * sizeof(float));
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
     if (inst && inst->was_active)
       inst->reset();
     return;
@@ -5128,7 +5235,7 @@ extern "C" void nam_process_rockstar_chorus(void* this_, uint32_t /*param2*/, fl
 
   const float fs = read_finite_float_clamped(this_, 0x31cu, 44100.0f, 96000.0f, 48000.0f);
   const float rate_raw_hz = read_finite_float_clamped(this_, 0x328u, 0.10f, 10.0f, 0.50f);
-  constexpr float kInvLog100 = 0.21714724095162588f; // 1.0 / ln(100.0)
+  constexpr float kInvLog100 = 0.21714724095162588f;
   const float rate01 = std::clamp(std::log(rate_raw_hz * 10.0f) * kInvLog100, 0.0f, 1.0f);
 
   hr_dsp::RockStarChorusParams p{};
@@ -5138,10 +5245,202 @@ extern "C" void nam_process_rockstar_chorus(void* this_, uint32_t /*param2*/, fl
   p.dimension = read_finite_float_clamped(this_, 0x348u, 0.0f, 1.0f, 0.50f);
   p.mix = read_finite_float_clamped(this_, 0x354u, 0.0f, 1.0f, 0.50f);
 
-  inst->process_block(in_l, in_r, out_l, out_r, numFrames, p, fs, false);
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, p, fs, false);
+  advertise_fx_stereo_out(io, flags);
+}
 
-  if (out_r && flags)
-    *flags = (*flags & ~0x00ff0000u) | 0x00020000u;
+extern "C" void nam_process_space_tape(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                       float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
+    return;
+
+  hr_dsp::TapeEchoInstance* inst = hr_dsp::tape_echo_pool().try_get(this_);
+  if (!inst)
+  {
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
+    return;
+  }
+
+  // Cloned TapeEcho Engine offsets (Evil 2.7 Gigboard):
+  //   +0x2b0 (f32) : sample rate (Hz)
+  //   +0x88c (f32) : Delay (20..2400 ms)
+  //   +0x8a0 (f32) : Feedback [0..1] -> mapped [0..1.10]
+  //   +0x8ac (f32) : RecordLevel -> Tape Age [0..1]
+  //   +0x8c0 (f32) : Mix [0..1]
+  //   +0x8cc (f32) : HeadTilt -> Heads selector [0..1]
+  //   +0x8d8 (f32) : Wow -> Wow/Flutter [0..1]
+  //   +0x8e4 (u8)  : Hiss -> Crinkle bool
+  const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
+  hr_dsp::TapeEchoParams p{};
+  p.enable = !io.bypassed;
+  p.delay_ms = read_finite_float_clamped(this_, 0x88cu, 20.0f, 2400.0f, 300.0f);
+  p.feedback = read_finite_float_clamped(this_, 0x8a0u, 0.0f, 1.0f, 0.45f);
+  p.tape_age = read_finite_float_clamped(this_, 0x8acu, 0.0f, 1.0f, 0.35f);
+  p.mix = read_finite_float_clamped(this_, 0x8c0u, 0.0f, 1.0f, 0.35f);
+  p.heads = read_finite_float_clamped(this_, 0x8ccu, 0.0f, 1.0f, 0.50f);
+  p.wow_flutter = read_finite_float_clamped(this_, 0x8d8u, 0.0f, 1.0f, 0.35f);
+  p.crinkle = read_u8_flag(this_, 0x8e4u);
+  p.trails = io.trails;
+
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, p, fs, io.bypassed);
+  if (!io.bypassed || io.trails)
+    advertise_fx_stereo_out(io, flags);
+}
+
+extern "C" void nam_process_delay_2290(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                       float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
+    return;
+
+  hr_dsp::Delay2290Instance* inst = hr_dsp::delay_2290_pool().try_get(this_);
+  if (!inst)
+  {
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
+    return;
+  }
+
+  // Cloned DynDelay Engine offsets (Evil 2.7 Gigboard):
+  //   +0x2b0 (f32) : sample rate (Hz)
+  //   +0x368 (f32) : Delay (1..4000 ms)
+  //   +0x374 (u8)  : Stereo -> Ping-Pong mode bool
+  //   +0x378 (f32) : Feedback [0..1]
+  //   +0x384 (f32) : Ratio [0..1+] (subdivision ratio)
+  //   +0x390 (f32) : Width -> Mod Depth [0..1]
+  //   +0x39c (f32) : LoCut (Hz if > 1.5 else [0..1])
+  //   +0x3a8 (f32) : HiCut (Hz if > 1.5 else [0..1])
+  //   +0x3b4 (f32) : EnvFbk -> Mod Rate [0..1] -> 0.2..3.0 Hz
+  //   +0x3c0 (f32) : EnvMix -> Ducking [0..1] -> 0..-18 dB
+  //   +0x3cc (f32) : EnvRate -> Release [0.01..1.0 s] -> 80..400 ms
+  //   +0x3d8 (f32) : Mix [0..1]
+  const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
+  const float locut_raw = read_finite_float_clamped(this_, 0x39cu, 0.0f, 2000.0f, 90.0f);
+  const float hicut_raw = read_finite_float_clamped(this_, 0x3a8u, 0.0f, 20000.0f, 6500.0f);
+  const float mod_rate_norm = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.30f);
+  const float rel_raw = read_finite_float_clamped(this_, 0x3ccu, 0.0f, 5.0f, 0.30f);
+
+  hr_dsp::Delay2290Params p{};
+  p.enable = !io.bypassed;
+  p.delay_ms = read_finite_float_clamped(this_, 0x368u, 1.0f, 4000.0f, 375.0f);
+  p.ping_pong = read_u8_flag(this_, 0x374u);
+  p.feedback = read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.42f);
+  p.ratio = read_finite_float_clamped(this_, 0x384u, 0.0f, 1.5f, 0.75f);
+  p.mod_depth = read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.30f);
+  p.lo_cut_hz = (locut_raw > 1.5f) ? locut_raw : (20.0f + locut_raw * 980.0f);
+  p.hi_cut_hz = (hicut_raw > 1.5f) ? hicut_raw : (1500.0f + hicut_raw * 14500.0f);
+  p.mod_rate_hz = 0.20f + mod_rate_norm * 2.80f;
+  p.ducking = read_finite_float_clamped(this_, 0x3c0u, 0.0f, 1.0f, 0.55f);
+  p.release_ms = std::clamp(80.0f + std::clamp(rel_raw, 0.0f, 1.0f) * 320.0f, 80.0f, 400.0f);
+  p.mix = read_finite_float_clamped(this_, 0x3d8u, 0.0f, 1.0f, 0.40f);
+  p.trails = io.trails;
+
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, p, fs, io.bypassed);
+  if (!io.bypassed || io.trails)
+    advertise_fx_stereo_out(io, flags);
+}
+
+extern "C" void nam_process_memory_bbd(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                       float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
+    return;
+
+  hr_dsp::BbdDelayInstance* inst = hr_dsp::bbd_delay_pool().try_get(this_);
+  if (!inst)
+  {
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
+    return;
+  }
+
+  // Cloned BBDDelay Engine offsets (Evil 2.7 Gigboard):
+  //   +0x2b0 (f32) : sample rate (Hz)
+  //   +0x5fc (f32) : Delay (32..1520 ms)
+  //   +0x610 (f32) : InputGain -> Comp/Drv [0..1]
+  //   +0x624 (f32) : Feedback [0..1]
+  //   +0x630 (f32) : LFOSpeed (Hz if > 0.04 else normalized)
+  //   +0x63c (f32) : LFODepth [0..1]
+  //   +0x650 (f32) : Mix [0..1]
+  //   +0x664 (u8)  : Hiss -> DM-2 Dark Mode bool (0=DMM 3.5kHz, 1=DM-2 2.2kHz)
+  const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
+  const float spd_raw = read_finite_float_clamped(this_, 0x630u, 0.0f, 10.0f, 0.70f);
+
+  hr_dsp::BbdDelayParams p{};
+  p.enable = !io.bypassed;
+  p.delay_ms = read_finite_float_clamped(this_, 0x5fcu, 32.0f, 1520.0f, 300.0f);
+  p.input_gain = read_finite_float_clamped(this_, 0x610u, 0.0f, 1.0f, 0.50f);
+  p.feedback = read_finite_float_clamped(this_, 0x624u, 0.0f, 1.0f, 0.43f);
+  p.lfo_speed_hz = std::clamp(spd_raw, 0.05f, 6.0f);
+  p.lfo_depth = read_finite_float_clamped(this_, 0x63cu, 0.0f, 1.0f, 0.25f);
+  p.mix = read_finite_float_clamped(this_, 0x650u, 0.0f, 1.0f, 0.35f);
+  p.dark_dm2_mode = read_u8_flag(this_, 0x664u);
+  p.trails = io.trails;
+
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, p, fs, io.bypassed);
+  if (!io.bypassed || io.trails)
+    advertise_fx_stereo_out(io, flags);
+}
+
+static hr_dsp::HyperLuminalPool& hyper_luminal_pool()
+{
+  static hr_dsp::HyperLuminalPool pool;
+  return pool;
+}
+
+extern "C" void nam_process_hyper_luminal(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                          float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
+    return;
+
+  hr_dsp::HyperLuminalDSP* inst = hyper_luminal_pool().try_get(this_);
+  if (!inst)
+  {
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, numChannels >= 2u, io.out_r != nullptr);
+    return;
+  }
+
+  // Cloned Dyn3Comp Engine offsets (Evil 2.7 Gigboard):
+  //   +0x2b0 (f32) : sample rate (Hz)
+  //   +0x2f4 (f32) : Threshold [-60..0 dB] -> Compression [0..1]
+  //   +0x300 (f32) : Attack [1e-5..0.3 s] -> Time [0..1] (log knob position)
+  //   +0x30c (f32) : Release [0.005..4.0 s] -> Blend [0..1] (log knob position)
+  //   +0x318 (f32) : Ratio [1..100] -> 4-pos selector (0..3; 3=ALL in FET)
+  //   +0x324 (f32) : Knee [0..30 dB] -> Mode (0=BUS 0..10, 1=FET 10..20, 2=SYM 20..30) + SC_HPF (20..200 Hz)
+  //   +0x330 (f32) : Gain linear [1.0..100.0] (from 0..40 dB) -> Output [-12..+18 dB]
+  const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
+  const float thresh_db = read_finite_float_clamped(this_, 0x2f4u, -60.0f, 0.0f, -18.0f);
+  const float atk_sec = read_finite_float_clamped(this_, 0x300u, 1e-5f, 0.30f, 0.001f);
+  const float rel_sec = read_finite_float_clamped(this_, 0x30cu, 0.005f, 4.0f, 4.0f);
+  const float ratio_val = read_finite_float_clamped(this_, 0x318u, 1.0f, 100.0f, 4.0f);
+  const float knee_db = read_finite_float_clamped(this_, 0x324u, 0.0f, 30.0f, 24.44f);
+  const float gain_lin = read_finite_float_clamped(this_, 0x330u, 1.0f, 100.0f, 6.30957f); // ~16 dB -> 0 dB
+
+  const int mode = (knee_db < 10.0f) ? 0 : ((knee_db < 20.0f) ? 1 : 2);
+  const float band_t = std::clamp((knee_db - static_cast<float>(mode) * 10.0f) * 0.1f, 0.0f, 1.0f);
+  const float raw_db = std::clamp(20.0f * std::log10(std::max(gain_lin, 1e-4f)), 0.0f, 40.0f);
+
+  hr_dsp::HyperLuminalParams p{};
+  p.enable = !io.bypassed;
+  p.mode = mode;
+  p.compression = std::clamp(-thresh_db / 60.0f, 0.0f, 1.0f);
+  p.time = std::clamp(std::log(atk_sec / 1e-5f) / std::log(30000.0f), 0.0f, 1.0f);
+  p.ratio_step = (ratio_val < 3.0f) ? 0 : ((ratio_val < 7.0f) ? 1 : ((ratio_val < 15.0f) ? 2 : 3));
+  p.blend = std::clamp(std::log(rel_sec / 0.005f) / std::log(800.0f), 0.0f, 1.0f);
+  p.output_db = -12.0f + (raw_db / 40.0f) * 30.0f;
+  p.sc_hpf_hz = 20.0f + band_t * 180.0f;
+
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, (numChannels >= 2u), (io.out_r != nullptr), fs, p);
+  if (!io.bypassed)
+    advertise_fx_stereo_out(io, flags);
 }
 
 #if !defined(__arm__)

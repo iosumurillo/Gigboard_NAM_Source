@@ -189,6 +189,10 @@ __attribute__((constructor)) static void install_nam_hooks()
   install_one_hook(lib, "nam_process_wake_chorus", "NAM_HOOK_SLOT_WAKE_CHORUS_ADDR");
   install_one_hook(lib, "nam_resolve_fx_ui_desc", "NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR");
   install_one_hook(lib, "nam_process_rockstar_chorus", "NAM_HOOK_SLOT_ROCKSTAR_CHORUS_ADDR");
+  install_one_hook(lib, "nam_process_space_tape", "NAM_HOOK_SLOT_SPACETAPE_ADDR");
+  install_one_hook(lib, "nam_process_delay_2290", "NAM_HOOK_SLOT_DELAY2290_ADDR");
+  install_one_hook(lib, "nam_process_memory_bbd", "NAM_HOOK_SLOT_MEMORYBBD_ADDR");
+  install_one_hook(lib, "nam_process_hyper_luminal", "NAM_HOOK_SLOT_HYPERLUMINAL_ADDR");
   install_one_hook(lib, "nam_process", "NAM_HOOK_SLOT_ADDR");
 
   // The one-time *.nam model preload (nam_hook.cpp's

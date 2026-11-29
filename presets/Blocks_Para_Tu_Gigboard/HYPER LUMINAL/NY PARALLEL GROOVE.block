@@ -1,0 +1,1 @@
+{"data":{"Hyper Luminal":{"childorder":["Threshold","Attack","Release","Ratio","Knee","Gain"],"children":{"Attack":{"type":0,"value":2.5},"Gain":{"type":0,"value":18.5},"Knee":{"type":0,"value":24.44},"Ratio":{"type":0,"value":10},"Release":{"type":0,"value":180},"Threshold":{"type":0,"value":-34}}}},"info":{"version":"1.0.9"}}

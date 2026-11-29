@@ -381,6 +381,127 @@ struct InstancePool
   }
 };
 
+/**
+ * 4-point cubic Hermite fractional delay reader for power-of-2 ring buffers.
+ */
+inline float delay_read_hermite(const float* buf, size_t mask, size_t write_idx, float delay_samples)
+{
+  const float clamped = std::max(1.0f, delay_samples);
+  const size_t int_d = static_cast<size_t>(clamped);
+  const float t = clamped - static_cast<float>(int_d);
+
+  const float xm1 = buf[(write_idx - int_d + 1u) & mask];
+  const float x0 = buf[(write_idx - int_d) & mask];
+  const float x1 = buf[(write_idx - int_d - 1u) & mask];
+  const float x2 = buf[(write_idx - int_d - 2u) & mask];
+
+  const float c0 = x0;
+  const float c1 = 0.5f * (x1 - xm1);
+  const float c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
+  const float c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
+  return ((c3 * t + c2) * t + c1) * t + c0;
+}
+
+/**
+ * Smooth asymptotic soft-limiter (guaranteed |y| <= ceil_val, linear near 0).
+ */
+inline float soft_limit(float x, float ceil_val = 0.92f)
+{
+  const float inv = 1.0f / std::max(ceil_val, 0.05f);
+  return ceil_val * fast_tanh(x * inv);
+}
+
+/**
+ * Equal-power stereo pan gains for pan in [-1.0, +1.0].
+ */
+inline void compute_pan_gains(float pan, float& out_l, float& out_r)
+{
+  const float theta = (std::clamp(pan, -1.0f, 1.0f) + 1.0f) * (0.25f * kPi);
+  out_l = std::cos(theta);
+  out_r = std::sin(theta);
+}
+
+/**
+ * Deterministic xorshift32 PRNG and uniform bipolar [-1, +1] helper.
+ */
+inline uint32_t xorshift32(uint32_t& state)
+{
+  state ^= state << 13;
+  state ^= state >> 17;
+  state ^= state << 5;
+  return state;
+}
+
+inline float uniform_bipolar(uint32_t& state)
+{
+  const uint32_t u = xorshift32(state) >> 8;
+  return (static_cast<float>(u) * (1.0f / 8388608.0f)) - 1.0f;
+}
+
+/**
+ * True 1-pole high-pass / low-pass filter (6 dB/oct).
+ */
+struct OnePoleFilter
+{
+  float a = 0.0f;
+  float x1 = 0.0f;
+  float y1 = 0.0f;
+
+  void reset()
+  {
+    x1 = 0.0f;
+    y1 = 0.0f;
+  }
+
+  void set_lpf(float fs, float fc)
+  {
+    const float w = std::clamp(fc, 1.0f, fs * 0.45f) / std::max(fs, 8000.0f);
+    a = std::exp(-2.0f * kPi * w);
+  }
+
+  void set_hpf(float fs, float fc)
+  {
+    // Exact matched 1-pole bilinear/RC HPF coefficient
+    const float w = std::clamp(fc, 5.0f, fs * 0.45f) / std::max(fs, 8000.0f);
+    a = std::exp(-2.0f * kPi * w);
+  }
+
+  inline float tick_lpf(float x)
+  {
+    const float y = (1.0f - a) * x + a * y1;
+    y1 = (std::fabs(y) < 1e-24f) ? 0.0f : y;
+    return y1;
+  }
+
+  inline float tick_hpf(float x)
+  {
+    const float g = 0.5f * (1.0f + a);
+    const float y = g * (x - x1) + a * y1;
+    x1 = x;
+    y1 = (std::fabs(y) < 1e-24f) ? 0.0f : y;
+    return y1;
+  }
+};
+
+inline void copy_bypass_passthrough(const float* in_l, const float* in_r, float* out_l, float* out_r,
+                                    int32_t num_frames, bool stereo_in, bool stereo_out)
+{
+  if (out_l != in_l)
+  {
+    for (int32_t i = 0; i < num_frames; ++i)
+      out_l[i] = in_l[i];
+  }
+  if (stereo_out)
+  {
+    const float* src_r = stereo_in ? in_r : in_l;
+    if (out_r != src_r)
+    {
+      for (int32_t i = 0; i < num_frames; ++i)
+        out_r[i] = src_r[i];
+    }
+  }
+}
+
 } // namespace hr_dsp
 
 #endif // HEADRUSH_DSP_COMMON_H

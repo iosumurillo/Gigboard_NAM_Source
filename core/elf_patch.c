@@ -423,33 +423,79 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
     set_err(err, err_size, "null arg to nam_elf_patch_wake_chorus");
     return false;
   }
-  if (stub_len < 0xacu || (stub_len & 3u) != 0u || stub_len > 4096u)
+  if (stub_len < 0x144u || (stub_len & 3u) != 0u || stub_len > 8192u)
   {
-    set_err(err, err_size, "unexpected Wake Chorus stub length %zu (expected 172..4096, 4-byte aligned)", stub_len);
+    set_err(err, err_size, "unexpected custom FX stub length %zu (expected 324..8192, 4-byte aligned)", stub_len);
     return false;
   }
   uint32_t str_rel = rd32(stub_bin, 0x7cu);
   uint32_t rs_str_rel = rd32(stub_bin, 0xa8u);
-  if (str_rel < 0xacu || str_rel >= (uint32_t)stub_len || rs_str_rel < 0xacu || rs_str_rel >= (uint32_t)stub_len)
+  uint32_t st_str_rel = rd32(stub_bin, 0xecu);
+  uint32_t d2_str_rel = rd32(stub_bin, 0x108u);
+  uint32_t mb_str_rel = rd32(stub_bin, 0x124u);
+  uint32_t hl_str_rel = rd32(stub_bin, 0x140u);
+  if (str_rel < 0x144u || str_rel >= (uint32_t)stub_len || rs_str_rel < 0x144u || rs_str_rel >= (uint32_t)stub_len ||
+      st_str_rel < 0x144u || st_str_rel >= (uint32_t)stub_len || d2_str_rel < 0x144u ||
+      d2_str_rel >= (uint32_t)stub_len || mb_str_rel < 0x144u || mb_str_rel >= (uint32_t)stub_len ||
+      hl_str_rel < 0x144u || hl_str_rel >= (uint32_t)stub_len)
   {
-    set_err(err, err_size, "REFUSING: Wake/RockStar stub string offset (0x%x / 0x%x) out of bounds (len=%zu)",
-            str_rel, rs_str_rel, stub_len);
+    set_err(err, err_size, "REFUSING: custom FX stub string offset out of bounds (len=%zu)", stub_len);
     return false;
   }
 
   static const uint32_t kWakeVtPrefixBytes = 36u;
-  static const uint32_t kDspChorusVtVa = 0x017de434u;
   static const uint32_t kDspChorusVtWords = 38u; /* [-9..+28] = 152 B */
+  static const uint32_t kEngChorusVtWords = 35u; /* [-9..+25] = 140 B */
+
+  static const uint32_t kDspChorusVtVa = 0x017de434u;
   static const uint32_t kDspChorusSlot19Fn = 0x00289de8u;
   static const uint32_t kEngChorusVtVa = 0x017eba54u;
-  static const uint32_t kEngChorusVtWords = 35u; /* [-9..+25] = 140 B */
   static const uint32_t kEngChorusSlot8Fn = 0x002df3c0u;
 
-  uint32_t dsp_vt_fo = 0u;
-  uint32_t eng_vt_fo = 0u;
+  static const uint32_t kDspTapeVtVa = 0x017df634u;
+  static const uint32_t kDspTapeSlot19Fn = 0x00294fd0u;
+  static const uint32_t kEngTapeVtVa = 0x017eebecu;
+  static const uint32_t kEngTapeSlot8Fn = 0x002e9558u;
+
+  static const uint32_t kDspDynDelayVtVa = 0x017df364u;
+  static const uint32_t kDspDynDelaySlot19Fn = 0x00292b48u;
+  static const uint32_t kEngDynDelayVtVa = 0x017eeaf0u;
+  static const uint32_t kEngDynDelaySlot8Fn = 0x002e5800u;
+
+  static const uint32_t kDspBbdVtVa = 0x017df124u;
+  static const uint32_t kDspBbdSlot19Fn = 0x002932e8u;
+  static const uint32_t kEngBbdVtVa = 0x017ee9f0u;
+  static const uint32_t kEngBbdSlot8Fn = 0x002e6438u;
+
+  static const uint32_t kDspCompVtVa = 0x017df2d4u;
+  static const uint32_t kDspCompSlot19Fn = 0x00297530u;
+  static const uint32_t kEngCompVtVa = 0x017eea70u;
+  static const uint32_t kEngCompSlot8Fn = 0x002eca60u;
+
+  uint32_t dsp_vt_fo = 0u, eng_vt_fo = 0u;
+  uint32_t st_dsp_vt_fo = 0u, st_eng_vt_fo = 0u;
+  uint32_t d2_dsp_vt_fo = 0u, d2_eng_vt_fo = 0u;
+  uint32_t mb_dsp_vt_fo = 0u, mb_eng_vt_fo = 0u;
+  uint32_t hl_dsp_vt_fo = 0u, hl_eng_vt_fo = 0u;
   if (!verify_and_read_wake_vtable(data, data_len, kDspChorusVtVa, kDspChorusVtWords, 19u, kDspChorusSlot19Fn,
                                    &dsp_vt_fo, err, err_size) ||
       !verify_and_read_wake_vtable(data, data_len, kEngChorusVtVa, kEngChorusVtWords, 8u, kEngChorusSlot8Fn, &eng_vt_fo,
+                                   err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kDspTapeVtVa, kDspChorusVtWords, 19u, kDspTapeSlot19Fn,
+                                   &st_dsp_vt_fo, err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kEngTapeVtVa, kEngChorusVtWords, 8u, kEngTapeSlot8Fn, &st_eng_vt_fo,
+                                   err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kDspDynDelayVtVa, kDspChorusVtWords, 19u, kDspDynDelaySlot19Fn,
+                                   &d2_dsp_vt_fo, err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kEngDynDelayVtVa, kEngChorusVtWords, 8u, kEngDynDelaySlot8Fn,
+                                   &d2_eng_vt_fo, err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kDspBbdVtVa, kDspChorusVtWords, 19u, kDspBbdSlot19Fn, &mb_dsp_vt_fo,
+                                   err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kEngBbdVtVa, kEngChorusVtWords, 8u, kEngBbdSlot8Fn, &mb_eng_vt_fo,
+                                   err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kDspCompVtVa, kDspChorusVtWords, 19u, kDspCompSlot19Fn,
+                                   &hl_dsp_vt_fo, err, err_size) ||
+      !verify_and_read_wake_vtable(data, data_len, kEngCompVtVa, kEngChorusVtWords, 8u, kEngCompSlot8Fn, &hl_eng_vt_fo,
                                    err, err_size))
   {
     return false;
@@ -482,11 +528,13 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
       {0x3c2334u, 0x5cu, 3u, true,  {0xe3093418u, 0xe3403181u, 0xe7932104u, 0u}},
       {0x3a653cu, 0x80u, 4u, true,  {0xe3580000u, 0xe58d301cu, 0xe0843103u, 0xe593a154u}},
       {0x3d47b0u, 0x84u, 4u, false, {0xe2800004u, 0xe1cd40d0u, 0xe28dd018u, 0xea068fb0u}},
+      {0x05a194u, 0xacu, 3u, true,  {0xe28d2068u, 0xe28d0f5fu, 0xeb0042a8u, 0u}},
+      {0x059e7cu, 0xb0u, 3u, true,  {0xe28d2080u, 0xe28d0f4du, 0xeb00436eu, 0u}},
   };
   static const WakeWordPatchSpec kBoundsPatches[] = {
-      {0x3ed6c8u, 0xe35200a2u, 0xe35200a4u},
-      {0x3ee718u, 0xe35300a2u, 0xe35300a4u},
-      {0x3ef698u, 0xe35300a2u, 0xe35300a4u},
+      {0x3ed6c8u, 0xe35200a2u, 0xe35200a8u},
+      {0x3ee718u, 0xe35300a2u, 0xe35300a8u},
+      {0x3ef698u, 0xe35300a2u, 0xe35300a8u},
   };
 
   for (size_t i = 0; i < sizeof(kDetours) / sizeof(kDetours[0]); ++i)
@@ -535,45 +583,60 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
 
   uint32_t dsp_vt_bytes = kDspChorusVtWords * 4u;
   uint32_t eng_vt_bytes = kEngChorusVtWords * 4u;
-  uint32_t total_cave_bytes = (uint32_t)stub_len + 2u * dsp_vt_bytes + 2u * eng_vt_bytes;
+  uint32_t vt_pair_bytes = dsp_vt_bytes + eng_vt_bytes;
+  uint32_t total_cave_bytes = (uint32_t)stub_len;
   ElfCaveAlloc alloc;
-  /* Reserve 112 B in .bss:
-   *   +0 proc_slot (Wake), +4 ui_slot, +8..+39 Wake 4x {owner_sl, mod_ptr},
-   *   +40..+51 wake_proxy_vec, +52..+55 wake_param_group_ptr,
-   *   +56 rs_proc_slot (RockStar), +60 reserved pad,
-   *   +64..+95 RockStar 4x {owner_sl, mod_ptr} (slot + 56),
-   *   +96..+107 rs_proxy_vec (slot + 88), +108..+111 rs_param_group_ptr (slot + 100). */
-  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 112u, &alloc, err, err_size))
+  /* Reserve 336 B (6 x 56 B custom FX blocks) + 1752 B (6 x 292 B self-cloned vtables in .bss):
+   *   block k (0..5) at bss + 56*k:
+   *     proc_slot = bss + 56*k (except Wake +4 holds shared ui_slot)
+   *     dspmod_ptr_slot + 56*k = bss + 8 + 56*k:
+   *       +0..+31  : 4x {owner_sl, mod_ptr}
+   *       +32..+43 : proxy_vec
+   *       +44..+47 : param_group_ptr
+   *   vtables at bss + 336 + 292*k:
+   *     +0..+151   : DSPModule vtable (38w, prefix 36 B -> vptr at +36)
+   *     +152..+291 : Engine vtable (35w, prefix 36 B -> vptr at +188) */
+  if (!elf_reserve_cave_and_bss(data, data_len, total_cave_bytes, 336u + 6u * vt_pair_bytes, &alloc, err, err_size))
     return false;
 
   uint32_t proc_slot = alloc.bss_vaddr;
   uint32_t ui_slot = alloc.bss_vaddr + 4u;
   uint32_t dspmod_ptr_slot = alloc.bss_vaddr + 8u;
   uint32_t rs_proc_slot = alloc.bss_vaddr + 56u;
+  uint32_t st_proc_slot = alloc.bss_vaddr + 112u;
+  uint32_t d2_proc_slot = alloc.bss_vaddr + 168u;
+  uint32_t mb_proc_slot = alloc.bss_vaddr + 224u;
+  uint32_t hl_proc_slot = alloc.bss_vaddr + 280u;
 
-  uint32_t dsp_vt_off = alloc.cave_off + (uint32_t)stub_len;
-  uint32_t eng_vt_off = dsp_vt_off + dsp_vt_bytes;
-  uint32_t rs_dsp_vt_off = eng_vt_off + eng_vt_bytes;
-  uint32_t rs_eng_vt_off = rs_dsp_vt_off + dsp_vt_bytes;
+  uint32_t vt_bss_va = alloc.bss_vaddr + 336u;
+  uint32_t dsp_vt_ptr_va = vt_bss_va + 0u * vt_pair_bytes + kWakeVtPrefixBytes;
+  uint32_t eng_vt_ptr_va = vt_bss_va + 0u * vt_pair_bytes + dsp_vt_bytes + kWakeVtPrefixBytes;
+  uint32_t rs_dsp_vt_ptr_va = vt_bss_va + 1u * vt_pair_bytes + kWakeVtPrefixBytes;
+  uint32_t rs_eng_vt_ptr_va = vt_bss_va + 1u * vt_pair_bytes + dsp_vt_bytes + kWakeVtPrefixBytes;
+  uint32_t st_dsp_vt_ptr_va = vt_bss_va + 2u * vt_pair_bytes + kWakeVtPrefixBytes;
+  uint32_t st_eng_vt_ptr_va = vt_bss_va + 2u * vt_pair_bytes + dsp_vt_bytes + kWakeVtPrefixBytes;
+  uint32_t d2_dsp_vt_ptr_va = vt_bss_va + 3u * vt_pair_bytes + kWakeVtPrefixBytes;
+  uint32_t d2_eng_vt_ptr_va = vt_bss_va + 3u * vt_pair_bytes + dsp_vt_bytes + kWakeVtPrefixBytes;
+  uint32_t mb_dsp_vt_ptr_va = vt_bss_va + 4u * vt_pair_bytes + kWakeVtPrefixBytes;
+  uint32_t mb_eng_vt_ptr_va = vt_bss_va + 4u * vt_pair_bytes + dsp_vt_bytes + kWakeVtPrefixBytes;
+  uint32_t hl_dsp_vt_ptr_va = vt_bss_va + 5u * vt_pair_bytes + kWakeVtPrefixBytes;
+  uint32_t hl_eng_vt_ptr_va = vt_bss_va + 5u * vt_pair_bytes + dsp_vt_bytes + kWakeVtPrefixBytes;
 
-  uint32_t dsp_vt_ptr_va = alloc.cave_vaddr + (uint32_t)stub_len + kWakeVtPrefixBytes;
-  uint32_t eng_vt_ptr_va = dsp_vt_ptr_va + dsp_vt_bytes;
-  uint32_t rs_dsp_vt_ptr_va = eng_vt_ptr_va + eng_vt_bytes;
-  uint32_t rs_eng_vt_ptr_va = rs_dsp_vt_ptr_va + dsp_vt_bytes;
-
+  /* Vtable copies live in .bss and are lazily cloned by clone_vtable_if_zero inside the stub. */
+  (void)dsp_vt_fo;
+  (void)eng_vt_fo;
+  (void)st_dsp_vt_fo;
+  (void)st_eng_vt_fo;
+  (void)d2_dsp_vt_fo;
+  (void)d2_eng_vt_fo;
+  (void)mb_dsp_vt_fo;
+  (void)mb_eng_vt_fo;
+  (void)hl_dsp_vt_fo;
+  (void)hl_eng_vt_fo;
   memcpy(data + alloc.cave_off, stub_bin, stub_len);
-  memcpy(data + dsp_vt_off, data + dsp_vt_fo, dsp_vt_bytes);
-  memcpy(data + eng_vt_off, data + eng_vt_fo, eng_vt_bytes);
-  memcpy(data + rs_dsp_vt_off, data + dsp_vt_fo, dsp_vt_bytes);
-  memcpy(data + rs_eng_vt_off, data + eng_vt_fo, eng_vt_bytes);
 
-  /* Redirect cloned vtable slots [19] (Engine factory) and [8] (process). */
-  wr32(data, (size_t)dsp_vt_off + kWakeVtPrefixBytes + 19u * 4u, alloc.cave_vaddr + 0x04u);
-  wr32(data, (size_t)eng_vt_off + kWakeVtPrefixBytes + 8u * 4u, alloc.cave_vaddr + 0x00u);
-  wr32(data, (size_t)rs_dsp_vt_off + kWakeVtPrefixBytes + 19u * 4u, alloc.cave_vaddr + 0x8cu);
-  wr32(data, (size_t)rs_eng_vt_off + kWakeVtPrefixBytes + 8u * 4u, alloc.cave_vaddr + 0x88u);
-
-  /* Populate Wake Chorus (+0x60..+0x7c) & RockStar (+0x90..+0xa8) header words. */
+  /* Populate Wake (+0x60..+0x7c), RockStar (+0x90..+0xa8), Space Tape (+0xd4..+0xec),
+   * 2290 Dynamic (+0xf0..+0x108), Memory BBD (+0x10c..+0x124), Hyper Luminal (+0x128..+0x140). */
   wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
   wr32(data, (size_t)alloc.cave_off + 0x64u, ui_slot);
   wr32(data, (size_t)alloc.cave_off + 0x68u, dsp_vt_ptr_va);
@@ -585,6 +648,26 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   wr32(data, (size_t)alloc.cave_off + 0x94u, rs_dsp_vt_ptr_va);
   wr32(data, (size_t)alloc.cave_off + 0x98u, rs_eng_vt_ptr_va);
   wr32(data, (size_t)alloc.cave_off + 0xa8u, alloc.cave_vaddr + rs_str_rel);
+
+  wr32(data, (size_t)alloc.cave_off + 0xd4u, st_proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0xd8u, st_dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0xdcu, st_eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0xecu, alloc.cave_vaddr + st_str_rel);
+
+  wr32(data, (size_t)alloc.cave_off + 0xf0u, d2_proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0xf4u, d2_dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0xf8u, d2_eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x108u, alloc.cave_vaddr + d2_str_rel);
+
+  wr32(data, (size_t)alloc.cave_off + 0x10cu, mb_proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x110u, mb_dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x114u, mb_eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x124u, alloc.cave_vaddr + mb_str_rel);
+
+  wr32(data, (size_t)alloc.cave_off + 0x128u, hl_proc_slot);
+  wr32(data, (size_t)alloc.cave_off + 0x12cu, hl_dsp_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x130u, hl_eng_vt_ptr_va);
+  wr32(data, (size_t)alloc.cave_off + 0x140u, alloc.cave_vaddr + hl_str_rel);
 
   static const uint32_t kBxIp = 0xe12fff1cu;
   static const uint32_t kBlxIp = 0xe12fff3cu;
@@ -611,6 +694,10 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   result->process_slot_addr = proc_slot;
   result->ui_desc_slot_addr = ui_slot;
   result->rockstar_process_slot_addr = rs_proc_slot;
+  result->spacetape_process_slot_addr = st_proc_slot;
+  result->delay2290_process_slot_addr = d2_proc_slot;
+  result->memorybbd_process_slot_addr = mb_proc_slot;
+  result->hyperluminal_process_slot_addr = hl_proc_slot;
   result->stub_vaddr = alloc.cave_vaddr;
   result->dspmodule_vtable_vaddr = dsp_vt_ptr_va;
   result->engine_vtable_vaddr = eng_vt_ptr_va;

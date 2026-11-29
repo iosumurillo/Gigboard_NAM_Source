@@ -27,6 +27,10 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
                                 const char* hook_slot_wake_chorus_addr_hex,
                                 const char* hook_slot_wake_ui_desc_addr_hex,
                                 const char* hook_slot_rockstar_chorus_addr_hex,
+                                const char* hook_slot_spacetape_addr_hex,
+                                const char* hook_slot_delay2290_addr_hex,
+                                const char* hook_slot_memorybbd_addr_hex,
+                                const char* hook_slot_hyperluminal_addr_hex,
                                 char** out, char* err, size_t err_size);
 
 #endif

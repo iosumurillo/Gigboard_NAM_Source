@@ -595,6 +595,10 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
   char hook_slot_wake_chorus_hex[32];
   char hook_slot_wake_ui_desc_hex[32];
   char hook_slot_rockstar_chorus_hex[32];
+  char hook_slot_spacetape_hex[32];
+  char hook_slot_delay2290_hex[32];
+  char hook_slot_memorybbd_hex[32];
+  char hook_slot_hyperluminal_hex[32];
   if (has_wake_chorus_patch)
   {
     snprintf(hook_slot_wake_chorus_hex, sizeof(hook_slot_wake_chorus_hex), "0x%x",
@@ -603,6 +607,14 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
              wake_chorus_result.ui_desc_slot_addr);
     snprintf(hook_slot_rockstar_chorus_hex, sizeof(hook_slot_rockstar_chorus_hex), "0x%x",
              wake_chorus_result.rockstar_process_slot_addr);
+    snprintf(hook_slot_spacetape_hex, sizeof(hook_slot_spacetape_hex), "0x%x",
+             wake_chorus_result.spacetape_process_slot_addr);
+    snprintf(hook_slot_delay2290_hex, sizeof(hook_slot_delay2290_hex), "0x%x",
+             wake_chorus_result.delay2290_process_slot_addr);
+    snprintf(hook_slot_memorybbd_hex, sizeof(hook_slot_memorybbd_hex), "0x%x",
+             wake_chorus_result.memorybbd_process_slot_addr);
+    snprintf(hook_slot_hyperluminal_hex, sizeof(hook_slot_hyperluminal_hex), "0x%x",
+             wake_chorus_result.hyperluminal_process_slot_addr);
   }
   if (!nam_build_launcher_script(script_data, hook_slot_hex, has_v2_hijack ? hook_slot_v2_hex : NULL,
                                   has_amp_hijack ? hook_slot_amp_hex : NULL,
@@ -613,6 +625,10 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
                                   has_wake_chorus_patch ? hook_slot_wake_chorus_hex : NULL,
                                   has_wake_chorus_patch ? hook_slot_wake_ui_desc_hex : NULL,
                                   has_wake_chorus_patch ? hook_slot_rockstar_chorus_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_spacetape_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_delay2290_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_memorybbd_hex : NULL,
+                                  has_wake_chorus_patch ? hook_slot_hyperluminal_hex : NULL,
                                   &new_script, err, err_size))
     goto cleanup;
   free(script_data);

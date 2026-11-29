@@ -70,6 +70,50 @@ static const char* const MOD_TAIL =
   "  _write_rs \"SHIMMERING ARPEGGIO.block\" 74 80 58 0.30 false\n"
   "  _write_rs \"SUBTLE WIDE RHYTHM.block\" 40 45 36 0.28 false\n"
   "  _write_rs \"PURE TRI-VIBRATO.block\" 78 60 100 2.40 false\n"
+  "  _st_dir=\"/media/az01-internal/Evil/usb_mnt/Blocks/SPACE TAPE\"\n"
+  "  mkdir -p \"$_st_dir\"\n"
+  "  _write_st() {\n"
+  "    [ -f \"$_st_dir/$1\" ] || printf '{\"data\":{\"Space Tape\":{\"childorder\":[\"Sync\",\"Delay\",\"Feedback\",\"RecordLevel\",\"Mix\",\"HeadTilt\",\"Wow\",\"Hiss\"],\"children\":{\"Delay\":{\"type\":0,\"value\":%s},\"Feedback\":{\"type\":0,\"value\":%s},\"HeadTilt\":{\"type\":0,\"value\":%s},\"Hiss\":{\"state\":%s,\"type\":1},\"Mix\":{\"type\":0,\"value\":%s},\"RecordLevel\":{\"type\":0,\"value\":%s},\"Sync\":{\"state\":false,\"type\":1},\"Wow\":{\"type\":0,\"value\":%s}}}},\"info\":{\"version\":\"1.0.9\"}}\\n' \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" \"$7\" \"$8\" > \"$_st_dir/$1\"\n"
+  "  }\n"
+  "  _write_st \"+DEFAULT SPACE TAPE.block\" 320 45 50 true 36 35 1600\n"
+  "  _write_st \"SLAPBACK RE-201.block\" 115 24 10 false 42 25 800\n"
+  "  _write_st \"TRIPLE HEAD PING-PONG.block\" 375 56 88 true 40 30 1400\n"
+  "  _write_st \"WORN WARM LO-FI.block\" 440 62 72 true 46 85 3800\n"
+  "  _write_st \"PINK FLOYD DOTTED.block\" 480 52 54 false 38 40 1200\n"
+  "  _write_st \"COSMIC SELF-OSCILLATION.block\" 310 99 98 true 48 68 2800\n"
+  "  _d2_dir=\"/media/az01-internal/Evil/usb_mnt/Blocks/2290 DYNAMIC\"\n"
+  "  mkdir -p \"$_d2_dir\"\n"
+  "  _write_d2() {\n"
+  "    [ -f \"$_d2_dir/$1\" ] || printf '{\"data\":{\"2290 Dynamic\":{\"childorder\":[\"Sync\",\"Delay\",\"Feedback\",\"Ratio\",\"Width\",\"Stereo\",\"EnvFbk\",\"EnvMix\",\"EnvRate\",\"LoCut\",\"HiCut\",\"Mix\"],\"children\":{\"Delay\":{\"type\":0,\"value\":%s},\"EnvFbk\":{\"type\":0,\"value\":%s},\"EnvMix\":{\"type\":0,\"value\":%s},\"EnvRate\":{\"type\":0,\"value\":%s},\"Feedback\":{\"type\":0,\"value\":%s},\"HiCut\":{\"type\":0,\"value\":%s},\"LoCut\":{\"type\":0,\"value\":%s},\"Mix\":{\"type\":0,\"value\":%s},\"Ratio\":{\"type\":0,\"value\":%s},\"Stereo\":{\"state\":%s,\"type\":1},\"Sync\":{\"state\":false,\"type\":1},\"Width\":{\"type\":0,\"value\":%s}}}},\"info\":{\"version\":\"1.0.9\"}}\\n' \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" \"$7\" \"$8\" \"$9\" \"${10}\" \"${11}\" \"${12}\" > \"$_d2_dir/$1\"\n"
+  "  }\n"
+  "  _write_d2 \"+DEFAULT 2290.block\" 375 30 55 0.25 42 6500 90 40 75 false 30\n"
+  "  _write_d2 \"THE EDGE DOTTED 8TH.block\" 380 25 20 0.16 48 7500 110 46 75 false 25\n"
+  "  _write_d2 \"LUKATHER RACK LEAD.block\" 440 35 78 0.30 44 6000 120 42 100 false 38\n"
+  "  _write_d2 \"PING-PONG CRYSTAL.block\" 340 40 45 0.22 50 8500 85 45 75 true 42\n"
+  "  _write_d2 \"DUCKED FAST SOLO.block\" 410 30 92 0.28 52 7000 100 50 50 false 35\n"
+  "  _write_d2 \"AMBIENT WIDE CLOUD.block\" 520 55 60 0.42 64 5200 140 52 125 true 65\n"
+  "  _mb_dir=\"/media/az01-internal/Evil/usb_mnt/Blocks/MEMORY BBD\"\n"
+  "  mkdir -p \"$_mb_dir\"\n"
+  "  _write_mb() {\n"
+  "    [ -f \"$_mb_dir/$1\" ] || printf '{\"data\":{\"Memory BBD\":{\"childorder\":[\"Sync\",\"Delay\",\"Feedback\",\"InputGain\",\"Mix\",\"LFOSpeed\",\"LFODepth\",\"Hiss\"],\"children\":{\"Delay\":{\"type\":0,\"value\":%s},\"Feedback\":{\"type\":0,\"value\":%s},\"Hiss\":{\"state\":%s,\"type\":1},\"InputGain\":{\"type\":0,\"value\":%s},\"LFODepth\":{\"type\":0,\"value\":%s},\"LFOSpeed\":{\"type\":0,\"value\":%s},\"Mix\":{\"type\":0,\"value\":%s},\"Sync\":{\"state\":false,\"type\":1}}}},\"info\":{\"version\":\"1.0.9\"}}\\n' \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" \"$7\" \"$8\" > \"$_mb_dir/$1\"\n"
+  "  }\n"
+  "  _write_mb \"+DEFAULT MEMORY BBD.block\" 300 43 false 50 25 0.70 35\n"
+  "  _write_mb \"DM-2 DARK SOLO THICK.block\" 330 48 true 68 18 0.50 40\n"
+  "  _write_mb \"DMM MODULATED CHORUS.block\" 360 44 false 58 62 0.90 44\n"
+  "  _write_mb \"ANALOG SLAPBACK 110MS.block\" 110 20 true 62 10 0.40 38\n"
+  "  _write_mb \"PSYCHEDELIC WARP.block\" 260 66 false 78 88 2.40 48\n"
+  "  _write_mb \"WARM BED PAD.block\" 440 58 true 55 32 0.35 45\n"
+  "  _hl_dir=\"/media/az01-internal/Evil/usb_mnt/Blocks/HYPER LUMINAL\"\n"
+  "  mkdir -p \"$_hl_dir\"\n"
+  "  _write_hl() {\n"
+  "    [ -f \"$_hl_dir/$1\" ] || printf '{\"data\":{\"Hyper Luminal\":{\"childorder\":[\"Threshold\",\"Attack\",\"Release\",\"Ratio\",\"Knee\",\"Gain\"],\"children\":{\"Attack\":{\"type\":0,\"value\":%s},\"Gain\":{\"type\":0,\"value\":%s},\"Knee\":{\"type\":0,\"value\":%s},\"Ratio\":{\"type\":0,\"value\":%s},\"Release\":{\"type\":0,\"value\":%s},\"Threshold\":{\"type\":0,\"value\":%s}}}},\"info\":{\"version\":\"1.0.9\"}}\\n' \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" \"$7\" > \"$_hl_dir/$1\"\n"
+  "  }\n"
+  "  _write_hl \"+DEFAULT SYM COMP.block\" 1.73 16.0 24.44 4 4000 -24\n"
+  "  _write_hl \"SSL G-BUS GLUE.block\" 12.0 17.5 4.44 4 4000 -22\n"
+  "  _write_hl \"1176 FET PUNCH.block\" 0.25 18.0 14.44 8 2400 -28\n"
+  "  _write_hl \"FET ALL-BUTTONS SMASH.block\" 0.08 16.5 14.44 20 1200 -36\n"
+  "  _write_hl \"NY PARALLEL GROOVE.block\" 2.50 18.5 24.44 10 180 -34\n"
+  "  _write_hl \"TRANSPARENT CLEAN BOOST.block\" 1.00 24.0 24.44 4 5 -18\n"
   "fi\n";
 
 #define OLD_EXEC "systemd-inhibit --what=handle-power-key /usr/Evil/Evil"
@@ -118,6 +162,10 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
                                 const char* hook_slot_wake_chorus_addr_hex,
                                 const char* hook_slot_wake_ui_desc_addr_hex,
                                 const char* hook_slot_rockstar_chorus_addr_hex,
+                                const char* hook_slot_spacetape_addr_hex,
+                                const char* hook_slot_delay2290_addr_hex,
+                                const char* hook_slot_memorybbd_addr_hex,
+                                const char* hook_slot_hyperluminal_addr_hex,
                                 char** out, char* err, size_t err_size)
 {
   *out = NULL;
@@ -207,6 +255,10 @@ bool nam_build_launcher_script(const char* stock_script_text, const char* hook_s
       {"NAM_HOOK_SLOT_WAKE_CHORUS_ADDR", hook_slot_wake_chorus_addr_hex},
       {"NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR", hook_slot_wake_ui_desc_addr_hex},
       {"NAM_HOOK_SLOT_ROCKSTAR_CHORUS_ADDR", hook_slot_rockstar_chorus_addr_hex},
+      {"NAM_HOOK_SLOT_SPACETAPE_ADDR", hook_slot_spacetape_addr_hex},
+      {"NAM_HOOK_SLOT_DELAY2290_ADDR", hook_slot_delay2290_addr_hex},
+      {"NAM_HOOK_SLOT_MEMORYBBD_ADDR", hook_slot_memorybbd_addr_hex},
+      {"NAM_HOOK_SLOT_HYPERLUMINAL_ADDR", hook_slot_hyperluminal_addr_hex},
   };
   for (size_t i = 0; i < sizeof(optional_slots) / sizeof(optional_slots[0]); ++i)
   {

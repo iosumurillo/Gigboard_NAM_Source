@@ -17,7 +17,7 @@ import zlib
 from PIL import Image
 
 NEEDLE_LEN = 48
-PALETTE_STEPS = (256, 224, 192, 160, 128, 96, 64)
+PALETTE_STEPS = (256, 224, 192, 160, 128, 96, 64, 48, 32)
 RCC_DIR_FLAG = 0x02
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_ELF = "scratch/Evil_gigboard"
