@@ -124,6 +124,8 @@ Para reemplazar imágenes PNG en binarios compilados sin alterar el árbol de of
    - Sobrescribir con 8 ceros `0x00` tanto el RVA como el tamaño de la tabla de certificados.
    - Reensamblar el archivo ejecutable concatenando el prefijo SFX modificado con el nuevo archivo `.7z` generado en orden estricto de ficheros.
    - Validar con `7z t <executable.exe>` para confirmar que la extracción devuelve `Everything is Ok`.
+4. **Versionado estricto y cero sobrescritura de historial:**
+   - **Nunca machacar** un `.exe` anterior al generar una nueva compilación. Emite nombres versionados (`vX.Y.Z + fecha + git_sha`, añadiendo sufijo `_r2`/`_r3` ante colisión), verifica antes de mover a `release/` y registra cada build (`version`, `commit`, `SHA-256` del `Update.img` y `notes`) en un manifiesto (`RELEASES.json` / `HISTORY.md`) para conservar rollback inmediato de cualquier versión probada.
 
 ---
 

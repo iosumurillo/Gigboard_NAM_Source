@@ -70,22 +70,24 @@ Build and run host tests with `-fsanitize=address,undefined` across `44.1 / 48 /
 
 ---
 
-## 4. Repacking the Windows 7-Zip SFX Updater (`.exe`)
+## 4. Repacking the Windows 7-Zip SFX Updater (Versioned & No-Overwrite `.exe`)
 
-Using `release/HeadRush gigboard Firmware Updater (stock).exe` + `release/7z.exe`:
+Always use `python tools/repack_release_exe.py` (which uses `release/HeadRush gigboard Firmware Updater (stock).exe` + `release/7z.exe`) — **never overwrite an existing `.exe` in `release/`**:
 
-1. **Split SFX Stub & Payload:** Locate `;!@InstallEnd@!` marker; split `sfx_prefix = stock[:marker + 15]` and `stock_7z = stock[marker + 15:]`.
-2. **Strip PE32 Authenticode Signature (CRITICAL):**
-   - Without stripping, Windows rejects or corrupts extraction because the signed overlay hash no longer matches the modified 7z payload.
-   - Read `e_lfanew` (`[0x3c:0x40]`), assert `"PE\x00\x00"`, `opt_off = e_lfanew + 24`, assert PE32 magic `0x10b`.
-   - Zero out `IMAGE_DIRECTORY_ENTRY_SECURITY` (8 bytes at `opt_off + 92 + 4 + 4 * 8` = `opt_off + 128`).
-3. **Rebuild Archive in Strict Entry Order:**
-   - Extract `stock.7z`, replace `Update.img` with verified patched `.img`.
-   - Pack new `.7z` with exact order: `Background.png Config.json FirmwareUpdater.exe Update.img libusb-1.0.dll`.
-   - Concatenate `sfx_prefix + new_7z` -> `release/HeadRush gigboard Firmware Updater (<release>).exe`.
-4. **Post-Pack Verification:**
-   - Run `release/7z.exe t <out.exe>` -> assert `"Everything is Ok"`.
-   - Extract `Update.img` from `<out.exe>` and verify byte-exact **SHA-256** match against `scratch/Update_triple_crown_dev_test.img`.
+```bash
+python tools/repack_release_exe.py --bump patch --notes "<summary of changes>"
+# Optional flags: --version X.Y.Z, --bump major|minor|patch, --label "<tag>", --input-img <path>
+```
+
+Internal steps performed atomically by `tools/repack_release_exe.py`:
+1. **Resolve Version & Collision-Safe Name:** Reads `<release-dir>/RELEASES.json` (defaults to `1.0.0`, otherwise bumps `major`/`minor`/`patch` unless `--version` is given) and names the output `HeadRush gigboard Firmware Updater (<label>) v<X.Y.Z> (<YYYYMMDD>-<git_sha>).exe`, appending `_r2`, `_r3`, ... if that filename already exists.
+2. **Split SFX Stub & Strip PE32 Authenticode Signature (CRITICAL):**
+   - Locate `;!@InstallEnd@!` marker; split `sfx_prefix = stock[:marker + 15]` and `stock_7z = stock[marker + 15:]`.
+   - Read `e_lfanew` (`[0x3c:0x40]`), assert `"PE\x00\x00"`, `opt_off = e_lfanew + 24`, assert PE32 magic `0x10b`, and zero out `IMAGE_DIRECTORY_ENTRY_SECURITY` (8 bytes at `opt_off + 128`). Without stripping, Windows rejects or corrupts extraction because the signed overlay hash no longer matches.
+3. **Rebuild Archive in Strict Entry Order & Verify Before Promoting:**
+   - Extract `stock.7z`, replace `Update.img` with the verified patched `.img`, and pack `new.7z` in exact order: `Background.png Config.json FirmwareUpdater.exe Update.img libusb-1.0.dll`.
+   - Write `sfx_prefix + new_7z` to a temporary `.exe` in `scratch/repack_work_versioned`, assert `release/7z.exe t` returns `"Everything is Ok"`, and verify extracted `Update.img` SHA-256 matches `--input-img` byte-for-byte BEFORE moving to `release/`.
+4. **Update Release History:** Appends metadata (`version`, `timestamp`, `branch`, `commit`, `exe_bytes`, `update_img_bytes`, `update_img_sha256`, `notes`) to `release/RELEASES.json` and regenerates newest-first `release/HISTORY.md`.
 
 ---
 
