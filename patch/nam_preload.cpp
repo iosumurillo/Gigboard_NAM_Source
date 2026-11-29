@@ -31,7 +31,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <string_view>
+#include <ucontext.h>
 #include <unistd.h>
 
 #define NAM_HOOK_LIB_PATH "/usr/Evil/libnam_hook.so"
@@ -147,6 +150,92 @@ void install_one_hook(void* lib, const char* sym_name, const char* env_name)
           sym_name, static_cast<unsigned long>(slot_addr), sym);
 }
 
+constexpr const char* kCrashLogPath = "/media/az01-internal/Evil/usb_mnt/boot_diag.log";
+
+void crash_write_all(int fd, const char* s, size_t n)
+{
+  size_t off = 0;
+  while (off < n)
+  {
+    ssize_t w = write(fd, s + off, n - off);
+    if (w <= 0)
+      break;
+    off += static_cast<size_t>(w);
+  }
+}
+
+void crash_append_hex(int fd, const char* label, uintptr_t v)
+{
+  crash_write_all(fd, label, std::strlen(label));
+  char buf[12];
+  buf[0] = '0';
+  buf[1] = 'x';
+  for (int i = 0; i < 8; ++i)
+  {
+    const unsigned nib = static_cast<unsigned>((v >> ((7 - i) * 4)) & 0xFu);
+    buf[2 + i] = static_cast<char>(nib < 10u ? ('0' + nib) : ('a' + (nib - 10u)));
+  }
+  buf[10] = '\n';
+  crash_write_all(fd, buf, 11);
+}
+
+void silent_crash_handler(int sig, siginfo_t* si, void* uctx)
+{
+  int fd = open(kCrashLogPath, O_WRONLY | O_CREAT | O_APPEND, 0666);
+  if (fd >= 0)
+  {
+    const char hdr[] = "\n=== Evil CRASH SIGNAL ===\n";
+    crash_write_all(fd, hdr, sizeof(hdr) - 1);
+    crash_append_hex(fd, "sig=", static_cast<uintptr_t>(sig));
+    if (si)
+    {
+      crash_append_hex(fd, "si_code=", static_cast<uintptr_t>(si->si_code));
+      crash_append_hex(fd, "si_addr=", reinterpret_cast<uintptr_t>(si->si_addr));
+    }
+    if (uctx)
+    {
+      const auto* uc = static_cast<const ucontext_t*>(uctx);
+      const auto& mc = uc->uc_mcontext;
+      crash_append_hex(fd, "pc=", static_cast<uintptr_t>(mc.arm_pc));
+      crash_append_hex(fd, "lr=", static_cast<uintptr_t>(mc.arm_lr));
+      crash_append_hex(fd, "sp=", static_cast<uintptr_t>(mc.arm_sp));
+      crash_append_hex(fd, "cpsr=", static_cast<uintptr_t>(mc.arm_cpsr));
+      crash_append_hex(fd, "r0=", static_cast<uintptr_t>(mc.arm_r0));
+      crash_append_hex(fd, "r1=", static_cast<uintptr_t>(mc.arm_r1));
+      crash_append_hex(fd, "r2=", static_cast<uintptr_t>(mc.arm_r2));
+      crash_append_hex(fd, "r3=", static_cast<uintptr_t>(mc.arm_r3));
+      crash_append_hex(fd, "r4=", static_cast<uintptr_t>(mc.arm_r4));
+      crash_append_hex(fd, "r5=", static_cast<uintptr_t>(mc.arm_r5));
+      crash_append_hex(fd, "r6=", static_cast<uintptr_t>(mc.arm_r6));
+      crash_append_hex(fd, "r7=", static_cast<uintptr_t>(mc.arm_r7));
+      crash_append_hex(fd, "r8=", static_cast<uintptr_t>(mc.arm_r8));
+      crash_append_hex(fd, "r9=", static_cast<uintptr_t>(mc.arm_r9));
+      crash_append_hex(fd, "r10=", static_cast<uintptr_t>(mc.arm_r10));
+      crash_append_hex(fd, "fp=", static_cast<uintptr_t>(mc.arm_fp));
+      crash_append_hex(fd, "ip=", static_cast<uintptr_t>(mc.arm_ip));
+    }
+    fsync(fd);
+    close(fd);
+  }
+  struct sigaction sa{};
+  sa.sa_handler = SIG_DFL;
+  sigemptyset(&sa.sa_mask);
+  sigaction(sig, &sa, nullptr);
+  raise(sig);
+  _exit(128 + sig);
+}
+
+void install_silent_crash_handlers()
+{
+  struct sigaction sa{};
+  sa.sa_sigaction = silent_crash_handler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+  const int sigs[] = {SIGSEGV, SIGILL, SIGABRT, SIGBUS, SIGFPE};
+  for (int s : sigs)
+    sigaction(s, &sa, nullptr);
+}
+
 } // namespace
 
 __attribute__((constructor)) static void install_nam_hooks()
@@ -157,6 +246,8 @@ __attribute__((constructor)) static void install_nam_hooks()
                     " (inherited LD_PRELOAD in some other process?) -- skipping entirely\n");
     return;
   }
+
+  install_silent_crash_handlers();
 
   normalize_amp_defaults_in_db("/media/az01-internal/Evil/Content/evil.db");
   normalize_amp_defaults_in_db("/media/az01-internal/Evil/evil.db");

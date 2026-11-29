@@ -34,12 +34,12 @@ Pick a stock FX template whose category, QML editor, and parameter count match y
 
 ---
 
-## 2. Non-PIE ELF Injection (`28` Detours + `3` Bounds Patches, Lazy `.bss` Vtables)
+## 2. Non-PIE ELF Injection (`30` Detours + `3` Bounds Patches, Lazy `.bss` Vtables)
 
 Follow the scalable multi-FX pattern in `patch/trampoline_wake.S` and `nam_elf_patch_wake_chorus()` (`core/elf_patch.c`):
 
 ### A. Code Cave Budget, Lazy `.bss` Vtable Cloning & `2088`-Byte `.bss` Layout
-1. **Why Vtables Moved to `.bss`:** Evil's remaining R+E code cave (`0x2fedcf4..0x2feeaf8`, `~3300` B free after prior stubs) cannot hold 12 static cloned vtables (`1752` B) + dispatch code. Place all cloned vtables in `.bss` (`6 x 292 B` = `1752` B after `336` B FX control blocks = `2088` B total) and populate them lazily in `clone_vtable_if_zero` using byte-indexed lookup tables (`trampoline_wake.bin` = `3204` B <= `3300` B).
+1. **Why Vtables Moved to `.bss`:** Evil's remaining R+E code cave (`0x2fedcf4..0x2feeaf8`, `~3300` B free after prior stubs) cannot hold 12 static cloned vtables (`1752` B) + dispatch code. Place all cloned vtables in `.bss` (`6 x 292 B` = `1752` B after `336` B FX control blocks = `2088` B total) and populate them lazily in `clone_vtable_if_zero` using byte-indexed lookup tables (`trampoline_wake.bin` = `3288` B <= `3300` B).
 2. **36-Byte Itanium ABI Vtable Prefix (`kVtPrefixBytes = 36`):**
    - `0x512144` (`unref`) reads `[vtable - 36]` (`vbase_offset`). Always copy all `9` prefix words `[-9..-1]` (`8` zero words + RTTI `typeinfo*` at `-4`) plus positive slots (`38` total words for `DSPModule<T>`, `35` for `Engine`) inside `clone_vtable_if_zero`.
 3. **`56`-Byte `.bss` Block per FX (`k = 0..5`, `336` B Total):**
@@ -51,8 +51,9 @@ Follow the scalable multi-FX pattern in `patch/trampoline_wake.S` and `nam_elf_p
 ### B. Required Dispatch & Binding Hooks
 - **Factory & Dual-`DSPRegistry`:** `ModFac_construct` (`0x1e88ac`) allocates the template `DSPModule` + lazily clones & installs `dsp_vt`; `DSPRegistry` loop 1 (`0x5d8cc4`) scans `loop1_mf_w_off` across all 6 custom ModFac blocks keying `[r7]` by `sl`; `DSPRegistry` loop 2 (`0x5d8fb8`) inserts every custom FX name into Type (`sp+84`) & Action (`sp+88`) sets and adds the custom FX count (`6`) to `r9` (`NoAction` index).
 - **Menus & Lists:** Category vectors (`0x5a048` Modulation, `0x05a194` Delay, `0x059e7c` Eq/Dynamics), `g_all_fx_names` (`0x5e8884`), `name_tbl1` (`0x7a0dc`, `0xa0cb4`), `tag_tbl` (`0x3b44e0`, `0x3b4abc`), `unk_8d28`/`unk_9418` (`0x3b69d8`, `0x3b69f8`, `0x3c2314`, `0x3c2334`).
-- **ParamTree Proxy Bridge & OOB-Safe `r7=168` Aliasing (`0x5bd9ec`, `0x5c354c`):**
+- **ParamTree Proxy Bridge & OOB-Safe `r7=168` Aliasing (`0x5bd9ec`, `0x5c354c`, `0x3d26cc`, `0x3d2720`):**
   - `[r4+120]` only has `171` slots (`0..170`). In `stub_fxmap_add`, **every** custom FX `>= 168` must pass `r7 = 168` (`[sp+4]`), saving `[r4 + 120][168]` (`'Input'`) in `r6`, zeroing it so `0x55e4b0` doesn't `unref` `'Input'`, passing its dedicated `.bss` `proxy_vec` in `r2`, storing its `ParamGroup*` at `.bss+56*idx+52`, and restoring `'Input'`. Pass each FX's `proxy_vec` and template param table (`fx_cat_bss_tbl`) to `0x55b8cc` (`fxdir_insert`).
+  - **Runtime Attach & Flag Guards:** Hook `PatchEngine` `m_paramGroups[fx_id]` read at `0x3d26cc` (detour `#29` -> `+0x144` `stub_pg_attach_load`) to return each custom FX's `.bss` `ParamGroup*`, and hook `0x3d2720` (detour `#30` -> `+0x148` `stub_pg_attached_flag`) to skip the OOB `strb` into `m_groupAttached[168..173]`. Without these, `170` (`Space Tape`) hits `'Rig'` by accident while `168`/`169` hit `'Input'`/`'Output'` and `171+` read OOB heap garbage on parameter-edit entry (`pc=0x4f88ac` / `pc=0x6e678`).
 - **Active-Engine Proxy Binding (`0x3d47b0` -> `0x578684` -> `0x4c69bc`):**
   - Hook `PatchEngine::selectActiveEngine` epilogue (`0x3d47b0`) so all 6 custom `proxy_vec`s switch `[proxy+120]` at boot (`0x5c6480`) and gapless rig switches (`0x0bfcc0`). Without this, `On` stays permanently bypassed and all controls show blank/uneditable values.
 - **UI, QML & Flag Tables + Bounds:** `ui_desc_tbl` (`0x3ec9c4`, `0x3ed6ec` -> `nam_resolve_fx_ui_desc` with `relabel_ui_prop`), `qml_tbl` (`0x3eca0c`, `0x3ed734`), `flag_tbl` (`0x3ee7e4`, `0x3ef764`), plus `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698`: `0xa2 -> 0xa2 + count`, e.g. `0xa8` for 6 FX).
@@ -73,6 +74,7 @@ Follow the scalable multi-FX pattern in `patch/trampoline_wake.S` and `nam_elf_p
 | Instant boot-splash `SIGSEGV` after compacting `stub_dspreg_loop1` | `adr r7, ...` clobbers Evil's live `DSPModule*` array pointer (`0x5d8cb0: str r4, [r7]`) into R/O `.text`, or `idx == 0` skips `ldrb` table load | Use `r0` (dead after `bl 512144`) instead of `r7`, and place label `3:` before `ldrb r3, [r0, r2]` |
 | Random `SIGBUS`/alignment crash when populating category menus | 4-byte misaligned `push {r0}` before calling C++ `std::string`/`std::vector` helpers | Push an even number of registers (`push {r0, r3}` / `pop {r0, r3}`) for 8-byte AAPCS alignment |
 | `libnam_hook.so` explodes to `40+ MB` (`.data` bloat) & slow/failing `dlopen` | Aggregate-initialized `static InstancePool<Delay, 8>` with member defaults emits huge delay rings into `.data` (`PROGBITS`) | Add user-defined non-`constexpr` ctor (`T() { reset(); }`) + `N = 4` so rings live in `.bss` (`NOBITS`, `~3.3 MB` `.so`) |
+| `FX_ID 170` opens parameters cleanly while `168/169` & `>=171` crash UI (`pc=0x6e678` or `pc=0x4f88ac` / `lr=0x3d2708`) | `PatchEngine` at `0x3d26cc` reads `m_paramGroups[168..173]` (`'Input'`, `'Output'`, `'Rig'`, OOB heap) and `0x3d2720` writes `m_groupAttached[fx_id]` OOB | Add detour `#29` (`0x3d26cc` -> `stub_pg_attach_load`) returning `.bss` `param_group_ptr` and detour `#30` (`0x3d2720` -> `stub_pg_attached_flag`) skipping OOB `strb` |
 
 ---
 
@@ -111,5 +113,5 @@ Follow the scalable multi-FX pattern in `patch/trampoline_wake.S` and `nam_elf_p
 Never release or flash without passing all four tiers:
 1. **Tier 1 — Host C++ ASan/UBSan DSP Test (`g++ -std=c++17 -O2 -fsanitize=address,undefined`):** Test `44.1 / 48 / 96 kHz` for exact bypass passthrough, `Mix=0` / `Blend=0`, mono-in -> wide stereo difference RMS, DFT frequency/sub-octave/filter/SC_HPF response, bounded output, and bit-exact in-place (`out == in`) equivalence (`test_delays_host`, `test_hyper_luminal_host`, etc.).
 2. **Tier 2 — ARMv7-A Cross-Compile:** Run `scripts/rebuild_blobs_wsl.sh` / `./scripts/build_blobs_native.sh`, verify `arm-buildroot-linux-gnueabihf-nm -D blobs/libnam_hook.so` exports every new hook symbol, confirm `readelf -S blobs/libnam_hook.so` keeps `.data < 2 MB` (`~3.3 MB` `.so`), inspect `stub_dspreg_loop1` disassembly so `r7` stays preserved, and verify `blobs/trampoline_wake.bin` fits within `<= 3300` B.
-3. **Tier 3 — Firmware Build & Binary Integrity:** Build `gui-core-cli-wake-chorus`, generate `Update.img`, run `scratch/verify_patched_img.py` + `verify_wake_detours.py` (`28/28` detours, `3x 0xa8` bounds, OOB-safe `r7=168` guard, `12` cloned vtables in `.bss`, QML dual-length decompression, `6` PNG byte matches + PIL decode + stock PNGs untouched, `40` preset seeders, `7` launcher slots, and `e2fsck -fn`).
+3. **Tier 3 — Firmware Build & Binary Integrity:** Build `gui-core-cli-wake-chorus`, generate `Update.img`, run `scratch/verify_patched_img.py` + `verify_wake_detours.py` (`30/30` detours including `0x3d26cc`/`0x3d2720`, `3x 0xa8` bounds, OOB-safe `r7=168` guard, `12` cloned vtables in `.bss`, QML dual-length decompression, `6` PNG byte matches + PIL decode + stock PNGs untouched, `40` preset seeders, `7` launcher slots, and `e2fsck -fn`).
 4. **Tier 4 — Versioned Windows SFX Packaging (No Overwrite):** Run `python tools/repack_release_exe.py --notes "<summary>"` so a new semantic-versioned `.exe` (with stripped PE32 Authenticode) is created without overwriting prior releases, assert `7z t` `"Everything is Ok"`, verify extracted `Update.img` SHA-256 matches byte-for-byte, and log in `release/RELEASES.json` + `release/HISTORY.md`.

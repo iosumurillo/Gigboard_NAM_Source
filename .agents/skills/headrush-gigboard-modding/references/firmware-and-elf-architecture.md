@@ -54,7 +54,7 @@
 
 ## 4. Additive FX Suite (`FX_ID 168..173`, `ModFac 92..97`)
 
-Implemented in `patch/trampoline_wake.S` (`3204` B) and `nam_elf_patch_wake_chorus()` (`core/elf_patch.c`), adding 6 standalone stereo pedals across 3 UI categories without disturbing any stock FX `0..167`:
+Implemented in `patch/trampoline_wake.S` (`3288` B) and `nam_elf_patch_wake_chorus()` (`core/elf_patch.c`), adding 6 standalone stereo pedals across 3 UI categories without disturbing any stock FX `0..167`:
 
 | FX_ID / ModFac | Pedal Name | Menu / Cat ID | Template (ID) | DSPModule vt / slot[19] | Engine vt / slot[8] | Param Name Table |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ Implemented in `patch/trampoline_wake.S` (`3204` B) and `nam_elf_patch_wake_chor
 1. **36-Byte Vtable Prefix & Lazy `.bss` Self-Cloning (`kWakeVtPrefixBytes = 36`):**
    - `Evil`'s `DSPModule` refcount/release routine at `0x512144` (`0x5121e0: ldr r0, [r2, #-36]`) dereferences the Itanium ABI virtual-base `vbase_offset` 9 words before `vt_va`.
    - Evil's remaining R+E inter-segment gap (`0x2fedcf4..0x2feeaf8`, `3588` B total) leaves only `~3300` B after prior hijackers (`0x2ff5cf4..0x2ff5e14`). Storing 12 cloned vtables (`1752` B) in R+E would overflow the cave.
-   - Instead, `elf_reserve_cave_and_bss(..., 336u + 6u * 292u = 2088u)` reserves all 12 vtables (`38`-word `DSPModule` + `35`-word `Engine`, copying all 36 negative bytes `[-9..-1]` + positive slots) in `.bss`, and `clone_vtable_if_zero` inside `trampoline_wake.S` populates each pair lazily on first instantiation (`modfac_custom` / `common_slot19_tramp`), keeping `trampoline_wake.bin` at `3204` B (`96` B headroom).
+   - Instead, `elf_reserve_cave_and_bss(..., 336u + 6u * 292u = 2088u)` reserves all 12 vtables (`38`-word `DSPModule` + `35`-word `Engine`, copying all 36 negative bytes `[-9..-1]` + positive slots) in `.bss`, and `clone_vtable_if_zero` inside `trampoline_wake.S` populates each pair lazily on first instantiation (`modfac_custom` / `common_slot19_tramp`), keeping `trampoline_wake.bin` at `3288` B (`12` B headroom).
 2. **Dual `DSPRegistry` (`sl`) Slot Isolation & `2088`-Byte `.bss` Allocation:**
    - `Evil` instantiates **2** `DSPRegistry` instances at boot (two parallel audio engines).
    - `.bss` reserves `6 x 56 B = 336 B` for per-FX blocks `k = 0..5` (block `k` at `.bss + 56*k`: `proc_slot` at `+0`, `ui_slot` at `.bss+4`, `4`-entry `{owner_sl, dspmod_ptr}` table at `+8..+39`, dedicated 12-byte `proxy_vec` at `+40..+51`, `param_group_ptr` at `+52..+55`) followed by `6 x 292 B = 1752 B` for lazy cloned vtable storage (`vt_bss_va = .bss + 336`).
@@ -81,10 +81,11 @@ Implemented in `patch/trampoline_wake.S` (`3204` B) and `nam_elf_patch_wake_chor
    - `[r4 + 120]` (`std::vector<ParamGroup*>`) has only **171** internal slots (`0..166` stock FX, `167=FX-Loop`, `168=Input`, `169=Output`, `170=Rig`). Passing `fx_id >= 171` causes an immediate out-of-bounds heap write!
    - **Fix in `stub_fxmap_add` (`0x5bd9ec`) + `stub_fxdir_add` (`0x5c354c`):** Loop over `idx = 0..5`; for **every** custom FX, pass `r2 = 168` (`[sp+4]`) to `0x55e38c`, saving `[r4 + 120][168]` (`'Input'`) in `r6` and zeroing it so `0x55e4b0` skips `unref`, passing that FX's dedicated `.bss` `proxy_vec` (`dspmod_ptr_slot + 56*idx + 32`) in `r2`, storing its new `ParamGroup*` to `+44`, and restoring `'Input'` to `[r4 + 120][168]`. Then `stub_fxdir_add` passes `proxy_vec` and template param-name table (`fx_cat_bss_tbl`) for each `"<FX Name>/"`.
    - **Active-Engine Switch (`0x3d3a74` -> `0x578684` -> `0x4c69bc`):** `ProxyParam` (`0x4d6c28`) stores Engine 1/2 endpoints in `[proxy+124][0..1]` but forwards UI calls through `[proxy+120]`, initialized to `NULL`. **Detour #26 (`0x3d47b0` -> `stub_proxy_engine_switch`, veneer `+0x84`)** loops `0x578684` over all 6 `proxy_vec`s on boot and rig switch.
-4. **Full Dispatch Coverage (`28` Detours + `3` `kBoundsPatches`):**
+   - **Runtime `ParamGroup` Attach & `m_groupAttached` Guards (`0x3d26cc`, `0x3d2720`):** When entering parameter edit UI, `PatchEngine` reads `m_paramGroups[fx_id]` at `0x3d26cc` and marks `m_groupAttached[fx_id]` at `0x3d2720` (`[r4 + 0x994 + fx_id]`, valid only up to `167`). Without hooking these, `168`/`169` read `'Input'`/`'Output'`, `170` (`Space Tape`) happens to survive by hitting `'Rig'`, and `171..173` read OOB heap garbage (`pc=0x4f88ac` / `pc=0x6e678` `SIGSEGV`). **Detour #29 (`0x3d26cc` -> `+0x144` `stub_pg_attach_load`)** returns `.bss + 8 + 56*(fx_id-168) + 44` (`param_group_ptr`), and **detour #30 (`0x3d2720` -> `+0x148` `stub_pg_attached_flag`)** skips the OOB byte store for `168..173`.
+4. **Full Dispatch Coverage (`30` Detours + `3` `kBoundsPatches`):**
    - `0x1e88ac` (`ModFac_construct` cases `92..97` dispatching via `clone_vtable_if_zero`), `0x5d8cc4` & `0x5d8fb8` (`DSPRegistry` loop 1 across all 6 custom ModFac blocks; loop 2 inserts all 6 FX names into Type `sp+84` & Action `sp+88` sets + increments `r9` `NoAction` index by `6`).
    - Category menus: Modulation (`0x05a048`, veneer `+0x14`), **Delay (`0x05a194`, veneer `+0xac`)**, **Eq/Dynamics (`0x059e7c`, veneer `+0xb0`)**.
-   - FX maps/dirs/names/tags/UI/QML/flags: `0x5bd9ec`, `0x5c354c`, `0x3d47b0`, `0x5e8884`, `0x7a0dc`, `0xa0cb4`, `0x3b44e0`, `0x3b4abc`, `0x3ec9c4`, `0x3ed6ec`, `0x3eca0c`, `0x3ed734`, `0x3ee7e4`, `0x3ef764`, `DSPModule` runtime guards (`0x3a5f30`, `0x3aaa68`, `0x3abd84`, `0x3a653c` OOB-safe guard), `unk_8d28`/`unk_9418` (`0x3b69d8`, `0x3b69f8`, `0x3c2314`, `0x3c2334`), and bounds `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698`: `0xa2 -> 0xa8`).
+   - FX maps/dirs/names/tags/UI/QML/flags: `0x5bd9ec`, `0x5c354c`, `0x3d47b0`, **`0x3d26cc`**, **`0x3d2720`**, `0x5e8884`, `0x7a0dc`, `0xa0cb4`, `0x3b44e0`, `0x3b4abc`, `0x3ec9c4`, `0x3ed6ec`, `0x3eca0c`, `0x3ed734`, `0x3ee7e4`, `0x3ef764`, `DSPModule` runtime guards (`0x3a5f30`, `0x3aaa68`, `0x3abd84`, `0x3a653c` OOB-safe guard), `unk_8d28`/`unk_9418` (`0x3b69d8`, `0x3b69f8`, `0x3c2314`, `0x3c2334`), and bounds `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698`: `0xa2 -> 0xa8`).
 
 ---
 
@@ -107,10 +108,9 @@ Implemented in `patch/trampoline_wake.S` (`3204` B) and `nam_elf_patch_wake_chor
 
 ---
 
-## 6. Live Boot-Crash Diagnostic Pattern (`SA_SIGINFO`)
+## 6. Live Crash Diagnostic Pattern (`SA_SIGINFO`)
 
-When diagnosing a silent boot failure or splash-screen hang on hardware:
-1. Temporarily install an async-signal-safe `SA_SIGINFO` handler in `nam_preload.cpp` for `SIGSEGV`, `SIGILL`, `SIGABRT`, `SIGBUS`, `SIGFPE` (only after verifying `/proc/self/exe == /usr/Evil/Evil`).
-2. Append step markers and `ucontext_t` ARM registers (`pc`, `lr`, `sp`, `cpsr`, `r0..r10`, `fp`, `ip`, `si_addr`) with `open(..., O_WRONLY|O_CREAT|O_APPEND)` + `write` + `fsync` directly to `/media/az01-internal/Evil/usb_mnt/boot_diag.log` (user reads `boot_diag.log` over USB storage).
-3. Disassemble the captured `pc` and `lr` in `scratch/Evil_gigboard` with `arm-buildroot-linux-gnueabihf-objdump -d`.
-4. **Always revert diagnostic handlers** (`git checkout -- patch/nam_preload.cpp core/launcher_script.c`) before building final releases.
+`patch/nam_preload.cpp` permanently installs an async-signal-safe `SA_SIGINFO` handler (`SIGSEGV`, `SIGILL`, `SIGABRT`, `SIGBUS`, `SIGFPE`) gated behind `running_inside_evil()` (`readlink("/proc/self/exe") == "/usr/Evil/Evil"`):
+1. **Zero Normal Overhead:** Performs zero disk writes and logs nothing during normal boot or playing.
+2. **Crash Capture:** Only when a fatal signal fires does it append `sig`, `si_code`, `si_addr`, and `ucontext_t` ARM registers (`pc`, `lr`, `sp`, `cpsr`, `r0..r10`, `fp`, `ip`) via `open(..., O_WRONLY|O_CREAT|O_APPEND)` + `write` + `fsync` directly to `/media/az01-internal/Evil/usb_mnt/boot_diag.log` before restoring `SIG_DFL` and re-raising.
+3. **Post-Mortem:** User reads `boot_diag.log` over USB Transfer mode; disassemble `pc` and `lr` in `scratch/Evil_gigboard` with `arm-buildroot-linux-gnueabihf-objdump -d`. (If adding temporary boot-step prints for early-init debugging, always revert those temporary markers before shipping release installers.)

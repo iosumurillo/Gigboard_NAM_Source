@@ -24,7 +24,7 @@ Produces:
 - `blobs/libnam_preload.so` (stripped)
 - `blobs/trampoline_gonk.bin` (32 bytes exact)
 - `blobs/trampoline_ui.bin`
-- `blobs/trampoline_wake.bin` (`<= 3300` bytes; `3204` B for the 6-pedal suite with lazy `.bss` vtables, 4-byte aligned)
+- `blobs/trampoline_wake.bin` (`<= 3300` bytes; `3288` B for the 6-pedal suite with `30` detours & lazy `.bss` vtables, 4-byte aligned)
 
 - **Mandatory Post-Compile Sanity Check:** Run `arm-buildroot-linux-gnueabihf-readelf -S blobs/libnam_hook.so` and confirm `.data < 2 MB` (`libnam_hook.so ~3.3 MB`, never `40+ MB` from accidental `.data` ring-buffer bloat), and disassemble `stub_dspreg_loop1` in `blobs/trampoline_wake.bin` to confirm `r7` is untouched on stock iterations (`adr r0, loop1_mf_w_off`) and `idx=0` jumps directly to `ldrb`.
 
@@ -65,7 +65,7 @@ Build and run host tests with `-fsanitize=address,undefined` across `44.1 / 48 /
    Confirms 7/7 checks: 63-amp `BuildAmpNameList`, 95 Triple Crown patches, AMP PNGs, `ShowCPUTime` + `EnableDevAccess`, compressed QML sizes/contents, uncompressed Dev QMLs + 6 QV4 invalidations, and Custom UI stub slots.
 2. **Custom FX Detour, Param Bridge, QML, Preset & Ext4 Verifier (`verify_wake_detours.py`):**
    Confirms in `/usr/Evil/Evil`, `/usr/Evil/Scripts/evil`, and extracted `rootfs.ext4`:
-   - All **28/28** custom FX `movw/movt/bx|blx` detours match `stub_base + veneer_off` (including `#25` at `0x3a653c`, `#26` at `0x3d47b0`, Delay `0x05a194` -> `+0xac`, Eq/Dyn `0x059e7c` -> `+0xb0`).
+   - All **30/30** custom FX `movw/movt/bx|blx` detours match `stub_base + veneer_off` (including `#25` at `0x3a653c`, `#26` at `0x3d47b0`, Delay `0x05a194` -> `+0xac`, Eq/Dyn `0x059e7c` -> `+0xb0`, `0x3d26cc` -> `+0x144`, `0x3d2720` -> `+0x148`).
    - All 3 `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698` = `0xa8`).
    - Lazy `.bss` cloning of all **12** vtables (`6 x {DSPModule, Engine}`) preserving 36-byte negative Itanium ABI prefixes (`[-9..-1]`), OOB-safe `r7=168` `'Input'` save/zero/restore guard in `stub_fxmap_add`, dedicated per-FX `proxy_vec` slots, and all **7** `NAM_HOOK_SLOT_*` env vars in `/usr/Evil/Scripts/evil`.
    - Decompressed `ActiveStomp.qml` (`15288` B) and `BlockDetails.qml` contain all 6 `.replace(...)` rules, all 6 spare PNGs (`Other.png`, `Amp.png`, `Cab.png`, `IR2.png`, `IR (1024)2.png`, `Capo.png`) decode cleanly while stock PNGs remain untouched, all **40** preset `.block` seeders exist, and `e2fsck -fn` on rootfs exits `0`.
