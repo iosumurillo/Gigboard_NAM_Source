@@ -111,6 +111,8 @@ struct BbdDelayInstance
   bool was_active = false;
   float cached_fs = 0.0f;
 
+  BbdDelayInstance() { reset(); }
+
   static inline float eval_smoothed_triangle(float phase01)
   {
     const float tri = 1.0f - 4.0f * std::fabs(phase01 - 0.5f);
@@ -327,9 +329,9 @@ struct BbdDelayInstance
   }
 };
 
-inline InstancePool<BbdDelayInstance, 8>& bbd_delay_pool()
+inline InstancePool<BbdDelayInstance, 4>& bbd_delay_pool()
 {
-  static InstancePool<BbdDelayInstance, 8> pool;
+  static InstancePool<BbdDelayInstance, 4> pool;
   return pool;
 }
 

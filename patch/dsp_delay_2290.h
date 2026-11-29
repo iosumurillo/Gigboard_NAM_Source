@@ -103,6 +103,8 @@ struct Delay2290Instance
   bool was_active = false;
   float cached_fs = 0.0f;
 
+  Delay2290Instance() { reset(); }
+
   void ensure_sample_rate(float fs)
   {
     if (std::fabs(fs - cached_fs) < 1.0f)
@@ -295,9 +297,9 @@ struct Delay2290Instance
   }
 };
 
-inline InstancePool<Delay2290Instance, 8>& delay_2290_pool()
+inline InstancePool<Delay2290Instance, 4>& delay_2290_pool()
 {
-  static InstancePool<Delay2290Instance, 8> pool;
+  static InstancePool<Delay2290Instance, 4> pool;
   return pool;
 }
 

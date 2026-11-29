@@ -119,6 +119,8 @@ struct TapeEchoInstance
   bool was_active = false;
   float cached_fs = 0.0f;
 
+  TapeEchoInstance() { reset(); }
+
   void init_pans()
   {
     if (pan_init)
@@ -336,9 +338,9 @@ struct TapeEchoInstance
   }
 };
 
-inline InstancePool<TapeEchoInstance, 8>& tape_echo_pool()
+inline InstancePool<TapeEchoInstance, 4>& tape_echo_pool()
 {
-  static InstancePool<TapeEchoInstance, 8> pool;
+  static InstancePool<TapeEchoInstance, 4> pool;
   return pool;
 }
 

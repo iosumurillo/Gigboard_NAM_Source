@@ -117,14 +117,14 @@ hdr_str_hyperluminal_offset:   .word (str_hyperluminal - _start) // +0x140
 
 // =====================================================================
 // [3] Compact DSPRegistry loop 1 (table-driven over 6 hdr_modfac_* blocks)
-// Uses ONLY r2, r3, r6, r7, r8, ip (preserves r0, r1, r4, r5).
+// Uses ONLY r0, r2, r3, ip on stock iterations (preserves r4..r9, sl, fp).
 // =====================================================================
 stub_dspreg_loop1:
-    adr r7, loop1_mf_w_off
+    adr r0, loop1_mf_w_off
     adr ip, _start
     mov r2, #0                     // idx 0..5
 1:
-    ldrb r3, [r7, r2]
+    ldrb r3, [r0, r2]
     add r3, ip, r3, lsl #2         // &hdr_modfac_(92+idx)
     cmp r6, r3
     beq 2f
@@ -141,9 +141,9 @@ stub_dspreg_loop1:
     cmp r2, #5
     ldreq pc, addr_dspreg_loop1_exit
     add r2, r2, #1                 // advance to next custom idx (1..5)
-    ldrb r3, [r7, r2]
-    add r3, ip, r3, lsl #2         // r3 = &hdr_modfac_(92+next_idx)
 3:
+    ldrb r3, [r0, r2]
+    add r3, ip, r3, lsl #2         // r3 = &hdr_modfac_(92+next_idx)
     sub r6, r3, #4                 // hdr_modfac_sentinel_* (r6)
     add r8, r3, #4                 // hdr_str_*_sentinel / slot (r8)
     mov r7, #56
@@ -408,9 +408,9 @@ catmenu_push_common:
 1:
     cmp r0, r7
     bge 2f
-    push {r0}
+    push {r0, r3}
     bl push_name_to_r5
-    pop {r0}
+    pop {r0, r3}
     add r0, r0, #1
     b 1b
 2:
