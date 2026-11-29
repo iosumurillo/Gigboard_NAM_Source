@@ -26,6 +26,8 @@ Produces:
 - `blobs/trampoline_ui.bin`
 - `blobs/trampoline_wake.bin` (`<= 3300` bytes; `3204` B for the 6-pedal suite with lazy `.bss` vtables, 4-byte aligned)
 
+- **Mandatory Post-Compile Sanity Check:** Run `arm-buildroot-linux-gnueabihf-readelf -S blobs/libnam_hook.so` and confirm `.data < 2 MB` (`libnam_hook.so ~3.3 MB`, never `40+ MB` from accidental `.data` ring-buffer bloat), and disassemble `stub_dspreg_loop1` in `blobs/trampoline_wake.bin` to confirm `r7` is untouched on stock iterations (`adr r0, loop1_mf_w_off`) and `idx=0` jumps directly to `ldrb`.
+
 - **Fast Single-Stub Assembly (Skip Docker/Full Blob Rebuild):** When only `patch/trampoline_wake.S` changed, assemble `blobs/trampoline_wake.bin` directly with `/opt/toolchain/bin/arm-buildroot-linux-gnueabihf-as -mfpu=neon-vfpv4 -mfloat-abi=hard` + `objcopy -O binary`, then `touch blobs/libnam_hook.so blobs/libnam_preload.so blobs/trampoline_gonk.bin blobs/trampoline_ui.bin` so `cmake --build build-wake-chorus --target gui-core-cli -j4` skips Docker and builds in ~2s.
 
 ### B. Build Host CLI Patcher & Patch Firmware Image

@@ -70,12 +70,15 @@ Follow the scalable multi-FX pattern in `patch/trampoline_wake.S` and `nam_elf_p
 | Pedal runs only when bypassed (ON = dry) | Inverted `+0x26b` check (`== 0` instead of `!= 0`) | `bypassed = (*(self + 0x26b) != 0)` |
 | Effect collapses to mono or ignores mono->stereo | Downstream graph sees `numChannels == 1` when `*flags` isn't updated | Set `*flags = (*flags & ~0x00ff0000u) | 0x00020000u` |
 | Sub-octave / pitch sounds metallic/warbly | Non-pitch-synced fixed-window WOLA scatters continuous harmonics into splice sidebands | Use Schmitt flip-flop divider + envelope tracker + `350 Hz` resonant LPF |
+| Instant boot-splash `SIGSEGV` after compacting `stub_dspreg_loop1` | `adr r7, ...` clobbers Evil's live `DSPModule*` array pointer (`0x5d8cb0: str r4, [r7]`) into R/O `.text`, or `idx == 0` skips `ldrb` table load | Use `r0` (dead after `bl 512144`) instead of `r7`, and place label `3:` before `ldrb r3, [r0, r2]` |
+| Random `SIGBUS`/alignment crash when populating category menus | 4-byte misaligned `push {r0}` before calling C++ `std::string`/`std::vector` helpers | Push an even number of registers (`push {r0, r3}` / `pop {r0, r3}`) for 8-byte AAPCS alignment |
+| `libnam_hook.so` explodes to `40+ MB` (`.data` bloat) & slow/failing `dlopen` | Aggregate-initialized `static InstancePool<Delay, 8>` with member defaults emits huge delay rings into `.data` (`PROGBITS`) | Add user-defined non-`constexpr` ctor (`T() { reset(); }`) + `N = 4` so rings live in `.bss` (`NOBITS`, `~3.3 MB` `.so`) |
 
 ---
 
 ## 3. Real-Time DSP Authoring Standards (`patch/dsp_*.h`)
 
-- **Audio-Thread Safety:** Zero heap allocation (`std::vector` forbidden in `process_block`), zero blocking locks, zero I/O; isolate state per `this_` using `InstancePool<T, 8>`. Call `flush_denormals_to_zero()` and `sanitize_sample()`.
+- **Audio-Thread Safety & `.bss` Pool Hygiene:** Zero heap allocation (`std::vector` forbidden in `process_block`), zero blocking locks, zero I/O; isolate state per `this_` using `InstancePool<T, N>`. Any DSP instance owning large delay rings (`>= 64 KB`) **must** declare a user-defined non-`constexpr` default constructor (`T() { reset(); }`) and right-size `N = 4` so buffers emit into `.bss` (`NOBITS`), never `.data`. Call `flush_denormals_to_zero()` and `sanitize_sample()`.
 - **In-Place & Mono/Stereo Safety:** Signature `(const float* in_l, const float* in_r, float* out_l, float* out_r, ...)`; read `in0 = in_l[i]`, `in1 = stereo_in ? in_r[i] : in0` into locals before writing `out_l[i]`, `out_r[i]`.
 - **Smooth Controls & Engage:** 1-pole exponential parameter smoothing (`~25 Hz` cutoff) + short (`~64` sample) linear fade from dry on bypass-to-active transition; equal-power `cos/sin` Dry/Wet law for `Mix` (`0%` dry -> `100%` wet/vibrato).
 - **Proven Multi-Tap & Sub-Octave Building Blocks (`patch/dsp_wake_chorus.h`):**
@@ -107,6 +110,6 @@ Follow the scalable multi-FX pattern in `patch/trampoline_wake.S` and `nam_elf_p
 
 Never release or flash without passing all four tiers:
 1. **Tier 1 — Host C++ ASan/UBSan DSP Test (`g++ -std=c++17 -O2 -fsanitize=address,undefined`):** Test `44.1 / 48 / 96 kHz` for exact bypass passthrough, `Mix=0` / `Blend=0`, mono-in -> wide stereo difference RMS, DFT frequency/sub-octave/filter/SC_HPF response, bounded output, and bit-exact in-place (`out == in`) equivalence (`test_delays_host`, `test_hyper_luminal_host`, etc.).
-2. **Tier 2 — ARMv7-A Cross-Compile:** Run `scripts/rebuild_blobs_wsl.sh` / `./scripts/build_blobs_native.sh` and confirm `arm-buildroot-linux-gnueabihf-nm -D blobs/libnam_hook.so` exports every new hook symbol and `blobs/trampoline_wake.bin` fits within `<= 3300` B.
+2. **Tier 2 — ARMv7-A Cross-Compile:** Run `scripts/rebuild_blobs_wsl.sh` / `./scripts/build_blobs_native.sh`, verify `arm-buildroot-linux-gnueabihf-nm -D blobs/libnam_hook.so` exports every new hook symbol, confirm `readelf -S blobs/libnam_hook.so` keeps `.data < 2 MB` (`~3.3 MB` `.so`), inspect `stub_dspreg_loop1` disassembly so `r7` stays preserved, and verify `blobs/trampoline_wake.bin` fits within `<= 3300` B.
 3. **Tier 3 — Firmware Build & Binary Integrity:** Build `gui-core-cli-wake-chorus`, generate `Update.img`, run `scratch/verify_patched_img.py` + `verify_wake_detours.py` (`28/28` detours, `3x 0xa8` bounds, OOB-safe `r7=168` guard, `12` cloned vtables in `.bss`, QML dual-length decompression, `6` PNG byte matches + PIL decode + stock PNGs untouched, `40` preset seeders, `7` launcher slots, and `e2fsck -fn`).
 4. **Tier 4 — Versioned Windows SFX Packaging (No Overwrite):** Run `python tools/repack_release_exe.py --notes "<summary>"` so a new semantic-versioned `.exe` (with stripped PE32 Authenticode) is created without overwriting prior releases, assert `7z t` `"Everything is Ok"`, verify extracted `Update.img` SHA-256 matches byte-for-byte, and log in `release/RELEASES.json` + `release/HISTORY.md`.
