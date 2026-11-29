@@ -114,6 +114,8 @@ hdr_modfac_sentinel_hl:        .word 0 // +0x134
 hdr_modfac_97:                 .word 97 // +0x138
 hdr_str_hl_sentinel:           .word 0 // +0x13c
 hdr_str_hyperluminal_offset:   .word (str_hyperluminal - _start) // +0x140
+    b stub_pg_attach_load              // +0x144: [38] PatchEngine ParamGroup attach load @ 0x3d26cc
+    b stub_pg_attached_flag            // +0x148: [39] PatchEngine m_groupAttached OOB guard @ 0x3d2720
 
 // =====================================================================
 // [3] Compact DSPRegistry loop 1 (table-driven over 6 hdr_modfac_* blocks)
@@ -945,6 +947,31 @@ stub_proxy_engine_switch:
     ldr lr, [sp, #20]
     add sp, sp, #24
     ldr pc, addr_proxy_vec_switch
+
+// [38] PatchEngine ParamGroup attach load @ 0x3d26cc: return saved .bss ParamGroup* for 168..173
+stub_pg_attach_load:
+    add r0, r4, #8
+    ldr r7, [r2, #28]
+    sub ip, r5, #168
+    cmp ip, #5
+    ldrhi r1, [r1, r5, lsl #2]
+    bxhi lr
+    mov r1, #56
+    mul ip, r1, ip
+    ldr r1, hdr_wake_dspmodule_ptr_slot
+    add r1, r1, ip
+    ldr r1, [r1, #44]
+    bx lr
+
+// [39] PatchEngine m_groupAttached[fx_id] @ 0x3d2720: skip OOB write past 167 for 168..173
+stub_pg_attached_flag:
+    sub ip, r5, #168
+    cmp ip, #5
+    bxls lr
+    add r5, r4, r5
+    mov r3, #1
+    strb r3, [r5, #2452]
+    bx lr
 
     .ltorg
 
