@@ -25,8 +25,13 @@
   - `NAM_HOOK_SLOT_IR_ADDR` -> `nam_process_ir` (IR / IR 1024 engine slot 7)
   - `NAM_HOOK_SLOT_UI_DESC_ADDR` -> `nam_resolve_amp_ui_desc` (`trampoline_ui.bin`)
   - `NAM_HOOK_SLOT_UI_TAG_ADDR` -> `nam_resolve_amp_ui_tag` (`trampoline_ui.bin`)
-  - `NAM_HOOK_SLOT_WAKE_CHORUS_ADDR` -> `nam_process_wake_chorus` (`trampoline_wake.bin`)
-  - `NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR` -> `nam_resolve_fx_ui_desc` (`trampoline_wake.bin`)
+  - `NAM_HOOK_SLOT_WAKE_CHORUS_ADDR` -> `nam_process_wake_chorus` (`trampoline_wake.bin`, `.bss + 0`)
+  - `NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR` -> `nam_resolve_fx_ui_desc` (`trampoline_wake.bin`, `.bss + 4`, shared across all 6 custom FX)
+  - `NAM_HOOK_SLOT_ROCKSTAR_CHORUS_ADDR` -> `nam_process_rockstar_chorus` (`trampoline_wake.bin`, `.bss + 56`)
+  - `NAM_HOOK_SLOT_SPACETAPE_ADDR` -> `nam_process_space_tape` (`trampoline_wake.bin`, `.bss + 112`)
+  - `NAM_HOOK_SLOT_DELAY2290_ADDR` -> `nam_process_delay_2290` (`trampoline_wake.bin`, `.bss + 168`)
+  - `NAM_HOOK_SLOT_MEMORYBBD_ADDR` -> `nam_process_memory_bbd` (`trampoline_wake.bin`, `.bss + 224`)
+  - `NAM_HOOK_SLOT_HYPERLUMINAL_ADDR` -> `nam_process_hyper_luminal` (`trampoline_wake.bin`, `.bss + 280`)
 
 ### `LD_PRELOAD` Scoping (`core/launcher_script.c` + `patch/nam_preload.cpp`)
 - **Rule:** Never export `LD_PRELOAD` globally in `/usr/Evil/Scripts/evil`. `systemd-inhibit --what=handle-power-key` runs immediately before `Evil`; if preloaded into `systemd-inhibit` or any subprocess, `nam_preload.cpp`'s `.init_array` constructor writes to Evil-only `.bss` vaddrs and segfaults in an infinite splash-screen loop.
@@ -35,8 +40,8 @@
   2. `patch/nam_preload.cpp` calls `running_inside_evil()` via `readlink("/proc/self/exe")` checking `/usr/Evil/Evil` before touching any hook slot.
 - **On-boot DB Normalization & Block Preset Seeding:**
   - `nam_preload.cpp` in-place normalizes `/media/az01-internal/Evil/evil.db` defaults for `82 LEAD 800 Bright` (`Presence: 30->50`, `TremDepth: 85->50` matching UI center = 0 dB).
-  - `/usr/Evil/Content/evil.db` stores stock presets in `blocks(id, type, name, content, is_readonly)` (there is no `/usr/Evil/Content/Blocks` directory); both `blocks.type` and user USB directories `/media/az01-internal/Evil/usb_mnt/Blocks/<UPPERCASE_TYPE>/` use uppercase category folder names (`AMP`, `CHORUS`, `ANXIETY OD`, `WAKE CHORUS`).
-  - `core/launcher_script.c` (`MOD_TAIL`) idempotently seeds (only if missing via `[ -f ... ] || printf ...`) default Mesa TC-100 `.block` files in `/media/az01-internal/Evil/usb_mnt/Blocks/AMP/` and all 8 Wake Chorus `.block` presets (`+DEFAULT WAKE.block`, `80s RACK LUSH.block`, `DARK OCTAVE PAD.block`, `DEEP OCEAN.block`, `GLASSY CLEAN.block`, `PURE 8-VOICE VIBRATO.block`, `ROTARY LESLIE FAST.block`, `SUB OCTAVE SHIMMER.block`) in `/media/az01-internal/Evil/usb_mnt/Blocks/WAKE CHORUS/`.
+  - `/usr/Evil/Content/evil.db` stores stock presets in `blocks(id, type, name, content, is_readonly)` (there is no `/usr/Evil/Content/Blocks` directory); both `blocks.type` and user USB directories `/media/az01-internal/Evil/usb_mnt/Blocks/<UPPERCASE_TYPE>/` use uppercase category folder names (`AMP`, `WAKE CHORUS`, `ROCKSTAR`, `SPACE TAPE`, `2290 DYNAMIC`, `MEMORY BBD`, `HYPER LUMINAL`).
+  - `core/launcher_script.c` (`MOD_TAIL`) idempotently seeds (only if missing via `[ -f ... ] || printf ...`) `40` `.block` files across `AMP` (Mesa TC-100), `WAKE CHORUS` (8 presets), `ROCKSTAR` (8 presets), `SPACE TAPE` (6 presets), `2290 DYNAMIC` (6 presets), `MEMORY BBD` (6 presets), and `HYPER LUMINAL` (6 presets).
 
 ---
 
@@ -47,29 +52,39 @@
 
 ---
 
-## 4. Additive FX: Wake Chorus (`FX_ID 168`, `ModFac 92`)
+## 4. Additive FX Suite (`FX_ID 168..173`, `ModFac 92..97`)
 
-Implemented in `patch/trampoline_wake.S` and `nam_elf_patch_wake_chorus()` (`core/elf_patch.c`), reusing stock `Chorus` (`FX_ID 71`) as a template without disturbing stock FX `0..167`:
+Implemented in `patch/trampoline_wake.S` (`3204` B) and `nam_elf_patch_wake_chorus()` (`core/elf_patch.c`), adding 6 standalone stereo pedals across 3 UI categories without disturbing any stock FX `0..167`:
+
+| FX_ID / ModFac | Pedal Name | Menu / Cat ID | Template (ID) | DSPModule vt / slot[19] | Engine vt / slot[8] | Param Name Table |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `168 / 92` | `Wake Chorus` | Modulation (`0x05a048`, `7`) | `Chorus (71)` | `0x017de434` / `0x289de8` | `0x017eba54` / `0x2df3c0` | `0x0312cf40` |
+| `169 / 93` | `RockStar` | Modulation (`0x05a048`, `7`) | `Chorus (71)` | `0x017de434` / `0x289de8` | `0x017eba54` / `0x2df3c0` | `0x0312cf40` |
+| `170 / 94` | `Space Tape` | Delay (`0x05a194`, `11`) | `Tape Echo (97)` | `0x017df634` / `0x294fd0` | `0x017eebec` / `0x2e9558` | `0x0312d578` |
+| `171 / 95` | `2290 Dynamic` | Delay (`0x05a194`, `15`) | `Dyn Delay (105)` | `0x017df364` / `0x292b48` | `0x017eeaf0` / `0x2e5800` | `0x0312cc2c` |
+| `172 / 96` | `Memory BBD` | Delay (`0x05a194`, `11`) | `BBD Delay (103)` | `0x017df124` / `0x2932e8` | `0x017ee9f0` / `0x2e6438` | `0x0312cc00` |
+| `173 / 97` | `Hyper Luminal` | Eq/Dyn (`0x059e7c`, `8`) | `DynIII Comp (13)` | `0x017df2d4` / `0x297530` | `0x017eea70` / `0x2eca60` | `0x0312d038` |
 
 ### Critical Structural Requirements
-1. **36-Byte Vtable Prefix (`kWakeVtPrefixBytes = 36`):**
+1. **36-Byte Vtable Prefix & Lazy `.bss` Self-Cloning (`kWakeVtPrefixBytes = 36`):**
    - `Evil`'s `DSPModule` refcount/release routine at `0x512144` (`0x5121e0: ldr r0, [r2, #-36]`) dereferences the Itanium ABI virtual-base `vbase_offset` 9 words before `vt_va`.
-   - Cloned `DSPModule<Chorus>` (`0x017de434`, 38 words `[-9..+28]` = 152 B) and `ChorusEngine` (`0x017eba54`, 35 words `[-9..+25]` = 140 B) **must** copy all 36 negative bytes `[-9..-1]` (8 zeros + `typeinfo*` at `-4`).
-2. **Dual `DSPRegistry` (`sl`) Slot Isolation & `56`-Byte `.bss` Allocation:**
+   - Evil's remaining R+E inter-segment gap (`0x2fedcf4..0x2feeaf8`, `3588` B total) leaves only `~3300` B after prior hijackers (`0x2ff5cf4..0x2ff5e14`). Storing 12 cloned vtables (`1752` B) in R+E would overflow the cave.
+   - Instead, `elf_reserve_cave_and_bss(..., 336u + 6u * 292u = 2088u)` reserves all 12 vtables (`38`-word `DSPModule` + `35`-word `Engine`, copying all 36 negative bytes `[-9..-1]` + positive slots) in `.bss`, and `clone_vtable_if_zero` inside `trampoline_wake.S` populates each pair lazily on first instantiation (`modfac_custom` / `common_slot19_tramp`), keeping `trampoline_wake.bin` at `3204` B (`96` B headroom).
+2. **Dual `DSPRegistry` (`sl`) Slot Isolation & `2088`-Byte `.bss` Allocation:**
    - `Evil` instantiates **2** `DSPRegistry` instances at boot (two parallel audio engines).
-   - `elf_reserve_cave_and_bss(..., 56u, ...)` reserves `.bss+0` (`proc_slot`), `.bss+4` (`ui_slot`), `.bss+8..+39` (4 entries of `{ uint32_t owner_sl; uint32_t dspmod_ptr; }`), `.bss+40..+51` (`wake_proxy_vec`, 12-byte zero-initialized `std::vector<ProxyParam*>` = `dspmod_ptr_slot + 32`), and `.bss+52..+55` (`wake_param_group_ptr` = `dspmod_ptr_slot + 44`).
-   - `stub_dspreg_loop1` (`0x5d8cc4`) scans/claims the entry matching `sl` (`r10`), stores `sl` at `[r7]`, and lets `0x5d8ca8` (`ldr r0, [r7, #4]!`) read/store `mod_ptr` per engine so Engine 2 never overwrites or releases Engine 1's `DSPModule*`.
-   - `stub_dspmod_activate` (`0x3a5f30`, `r0 == sl`), `stub_dspmod_3aaa68` (`0x3aaa68`, `r4 == sl`), and `stub_dspmod_3a653c` (`0x3a653c`, FX-slot assignment) resolve `dspmod_ptr` matching the calling `sl` (fallback `entry[0].mod_ptr`).
-3. **ParamTree Proxy Bridge & Unbound-Control Prevention (`0x55e38c`, `0x55b8cc`, `0x4c6fa8`):**
-   - When loading a block UI (`0x3ec874..0x3ed704` -> `0x3e7e68`), Evil resolves each parameter via `0x4c6fa8(ParamTree*, "/Engine/Patch/<FX>/<Param>")`. If missing or unbridged, `0x4c6fa8` returns a 104-byte blank placeholder `Param` (controls appear with no value, cannot be edited, and `On` remains bypassed).
-   - `0x0312cf40` is Chorus's 7-entry param-name pointer table (`Sync`, `On`, `Colour`, `Rate`, `Depth`, `Feedback`, `Mix`; index 7+ overflows into the next FX's names `DistLev`, `Drive`, `Blend`, ...). Reusing Chorus's `std::vector<ProxyParam*>` (`[sp+0x1f8]`) appends Wake Chorus proxies at `[7..13]`, causing `0x55b8cc` (`fxdir_insert`) to mispair names and fail bridging `/Engine/Patch/Wake Chorus/*` to `/Engine/MixerCtrl/Wake Chorus/*` and `/Engine/MixerCtrl2/Wake Chorus/*`.
-   - `[r4 + 120]` (`std::vector<ParamGroup*>`) has **171** internal slots (`0..166` stock FX, `167=FX-Loop`, `168=Input`, `169=Output`, `170=Rig`). Writing `fx_id = 168` directly overwrites & releases `'Input'`.
-   - **Fix in `stub_fxmap_add` (`0x5bd9ec`) + `stub_fxdir_add` (`0x5c354c`):** Before calling `0x55e38c(..., 168)`, save `[r4 + 120][168]` (`'Input'`) in `r6` and temporarily zero it so `0x55e4b0` skips `unref`; pass `wake_proxy_vec` (`hdr_wake_dspmodule_ptr_slot + 32` = `.bss+40`) in `r2`; afterward store Wake Chorus's `ParamGroup*` to `.bss+52` and restore `'Input'` to `[r4 + 120][168]`. Then `stub_fxdir_add` passes `wake_proxy_vec` in `r0` for `"Wake Chorus/"`.
-   - **Active-Engine Switch (`0x3d3a74` -> `0x578684` -> `0x4c69bc`):** `ProxyParam` (`0x4d6c28`) stores Engine 1 & Engine 2 endpoints in `[proxy+124][0..1]` (`0x55b8cc`) but delegates every `getValue`/`setValue`/`isEnabled` call through its active pointer `[proxy+120]`, which initializes to `NULL`. `PatchEngine::selectActiveEngine` (`0x3d3a74`, called at boot `0x5c6480` and gapless rig switch `0x0bfcc0`) binds `[proxy+120]` via `0x578684(&vec, engine_idx, notify)` (`0x4c69bc`). **Detour #26 (`0x3d47b0` -> `stub_proxy_engine_switch`, veneer `+0x84`)** chains `0x578684` onto `wake_proxy_vec` (`.bss+40`) after switching the final stock vector.
-4. **Full Dispatch Coverage (26 Detours + 3 `kBoundsPatches`):**
-   - `0x1e88ac` (`ModFac_construct` case 92, 640-byte `DSPModule` alloc + base ctor + cloned `dsp_vt`)
-   - `0x5d8cc4` & `0x5d8fb8` (`DSPRegistry` loop 1 extra ModFac 92 iter; loop 2 inserts `"Wake Chorus"` into both Type `sp+84` and Action `sp+88` sets + increments `r9` `"NoAction"` index so FX enum stays aligned!)
-   - Category menu (`0x5a048`), FX name->ID/cat map (`0x5bd9ec`), FX block dir (`0x5c354c`), **`PatchEngine::selectActiveEngine` (`0x3d47b0` veneer `+0x84`)**, `g_all_fx_names` (`0x5e8884`), name/tag tables (`0x7a0dc`, `0xa0cb4`, `0x3b44e0`, `0x3b4abc`), UI/QML/Flag tables (`0x3ec9c4`, `0x3ed6ec`, `0x3eca0c`, `0x3ed734`, `0x3ee7e4`, `0x3ef764`), `DSPModule` lifecycle & selection guards (`0x3a5f30`, `0x3aaa68`, `0x3abd84`, **detour #25 `0x3a653c` veneer `+0x80` preventing out-of-bounds `[r4 + 0x154 + 167*4]` FX-selection `SIGSEGV`**), `unk_8d28`/`unk_9418` tables (`0x3b69d8`, `0x3b69f8`, `0x3c2314`, `0x3c2334`), and bounds comparisons `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698`: `0xa2 -> 0xa3`).
+   - `.bss` reserves `6 x 56 B = 336 B` for per-FX blocks `k = 0..5` (block `k` at `.bss + 56*k`: `proc_slot` at `+0`, `ui_slot` at `.bss+4`, `4`-entry `{owner_sl, dspmod_ptr}` table at `+8..+39`, dedicated 12-byte `proxy_vec` at `+40..+51`, `param_group_ptr` at `+52..+55`) followed by `6 x 292 B = 1752 B` for lazy cloned vtable storage (`vt_bss_va = .bss + 336`).
+   - `stub_dspreg_loop1` (`0x5d8cc4`) scans a 6-entry byte-offset table (`loop1_mf_w_off`), claims the entry matching `sl` (`r10`), stores `sl` at `[r7]`, and lets `0x5d8ca8` (`ldr r0, [r7, #4]!`) read/store `mod_ptr` per engine so Engine 2 never overwrites or releases Engine 1's `DSPModule*`.
+   - `stub_dspmod_activate` (`0x3a5f30`), `stub_dspmod_3aaa68` (`0x3aaa68`), `stub_dspmod_3abd84` (`0x3abd84`), and `stub_dspmod_3a653c` (`0x3a653c`) resolve `dspmod_ptr` matching the calling `sl` for any `FX_ID` in `168..173`.
+3. **ParamTree Proxy Bridge, OOB-Safe `r7=168` Aliasing & Unbound-Control Prevention (`0x55e38c`, `0x55b8cc`, `0x4c6fa8`):**
+   - When loading a block UI (`0x3ec874..0x3ed704` -> `0x3e7e68`), Evil resolves each parameter via `0x4c6fa8(ParamTree*, "/Engine/Patch/<FX>/<Param>")`. If missing or unbridged, `0x4c6fa8` returns a 104-byte blank placeholder `Param`.
+   - Never reuse a template FX's `std::vector<ProxyParam*>` (`[sp+0x1f8]`), or `0x55b8cc` (`fxdir_insert`) overruns the template parameter-name table and leaves `/Engine/Patch/<FX>/*` unbridged.
+   - `[r4 + 120]` (`std::vector<ParamGroup*>`) has only **171** internal slots (`0..166` stock FX, `167=FX-Loop`, `168=Input`, `169=Output`, `170=Rig`). Passing `fx_id >= 171` causes an immediate out-of-bounds heap write!
+   - **Fix in `stub_fxmap_add` (`0x5bd9ec`) + `stub_fxdir_add` (`0x5c354c`):** Loop over `idx = 0..5`; for **every** custom FX, pass `r2 = 168` (`[sp+4]`) to `0x55e38c`, saving `[r4 + 120][168]` (`'Input'`) in `r6` and zeroing it so `0x55e4b0` skips `unref`, passing that FX's dedicated `.bss` `proxy_vec` (`dspmod_ptr_slot + 56*idx + 32`) in `r2`, storing its new `ParamGroup*` to `+44`, and restoring `'Input'` to `[r4 + 120][168]`. Then `stub_fxdir_add` passes `proxy_vec` and template param-name table (`fx_cat_bss_tbl`) for each `"<FX Name>/"`.
+   - **Active-Engine Switch (`0x3d3a74` -> `0x578684` -> `0x4c69bc`):** `ProxyParam` (`0x4d6c28`) stores Engine 1/2 endpoints in `[proxy+124][0..1]` but forwards UI calls through `[proxy+120]`, initialized to `NULL`. **Detour #26 (`0x3d47b0` -> `stub_proxy_engine_switch`, veneer `+0x84`)** loops `0x578684` over all 6 `proxy_vec`s on boot and rig switch.
+4. **Full Dispatch Coverage (`28` Detours + `3` `kBoundsPatches`):**
+   - `0x1e88ac` (`ModFac_construct` cases `92..97` dispatching via `clone_vtable_if_zero`), `0x5d8cc4` & `0x5d8fb8` (`DSPRegistry` loop 1 across all 6 custom ModFac blocks; loop 2 inserts all 6 FX names into Type `sp+84` & Action `sp+88` sets + increments `r9` `NoAction` index by `6`).
+   - Category menus: Modulation (`0x05a048`, veneer `+0x14`), **Delay (`0x05a194`, veneer `+0xac`)**, **Eq/Dynamics (`0x059e7c`, veneer `+0xb0`)**.
+   - FX maps/dirs/names/tags/UI/QML/flags: `0x5bd9ec`, `0x5c354c`, `0x3d47b0`, `0x5e8884`, `0x7a0dc`, `0xa0cb4`, `0x3b44e0`, `0x3b4abc`, `0x3ec9c4`, `0x3ed6ec`, `0x3eca0c`, `0x3ed734`, `0x3ee7e4`, `0x3ef764`, `DSPModule` runtime guards (`0x3a5f30`, `0x3aaa68`, `0x3abd84`, `0x3a653c` OOB-safe guard), `unk_8d28`/`unk_9418` (`0x3b69d8`, `0x3b69f8`, `0x3c2314`, `0x3c2334`), and bounds `kBoundsPatches` (`0x3ed6c8`, `0x3ee718`, `0x3ef698`: `0xa2 -> 0xa8`).
 
 ---
 
@@ -79,7 +94,14 @@ Implemented in `patch/trampoline_wake.S` and `nam_elf_patch_wake_chorus()` (`cor
 2. **Exact-Size Compressed QML Replacement (Including Dual-Length RCC Rule):**
    - `BLOCK_DETAILS_QML_PATCH` (`0x1861fcd`, `4624` B = 4-byte BE uncompressed length + `4620` B zlib): updates its embedded 4-byte length prefix alongside tuning trailing `/* ... */` comment entropy to match `4620` B compressed.
    - `ACTIVE_STOMP_PATCH` (`0x1852310`, `2735` B zlib): the 4-byte BE `qUncompress()` length prefix at `0x185230c` stays `15288` B outside the patch array, so recompression **must preserve BOTH `15288` B uncompressed AND `2735` B compressed** (trim redundant comments/tabs past line 100 while preserving `Item { id: activeStomp\n\tfunction ampImg(s)`, then pad `\n/*<k random_ascii><budget-k spaces>*/\n` using binary search on `k`).
-   - **Additive FX Artwork Mapping:** Replace the unused error-fallback PNG slot `/Pages/ModuleEditors/img/Other.png` (`0x21a2904`, `69399` B) via `assets/pedals/Other.png` (`tools/build_user_pedals_png_patch.py` -> `core/user_pedals_png_patch.h`, `286x442` rounded RGBA with `KokoroSW` badge) and map `.replace("Wake Chorus", "Other")` in both `ActiveStomp.qml` (line 68) and `BlockDetails.qml` (line 346) so Wake Chorus renders its dedicated pedal PNG while stock `Chorus.png` (`0x1f6c70a`, `96179` B) remains untouched.
+   - **Additive FX Artwork Mapping (6 Spare RCC Slots):** Replace unused fallback/legacy slots via `assets/pedals/*.png` (`tools/build_user_pedals_png_patch.py` -> `core/user_pedals_png_patch.h`, `286x442` quantized RGBA PNGs padded with `paDd`) and chain `.replace(...)` in both `ActiveStomp.qml` and `BlockDetails.qml` while keeping stock `Chorus.png`, `Tape Echo.png`, `Dyn Delay.png`, and `DynIII Comp.png` untouched:
+     - `Other.png` (`0x21a2904`, `69399` B) -> `Wake Chorus`
+     - `Amp.png` (`0x222faea`, `58873` B) -> `RockStar`
+     - `Cab.png` (`0x21df400`, `40592` B) -> `Space Tape`
+     - `IR2.png` (`0x1ca2003`, `31965` B) -> `2290 Dynamic`
+     - `IR (1024)2.png` (`0x2292706`, `31965` B) -> `Memory BBD`
+     - `Capo.png` (`0x1fd8140`, `83722` B) -> `Hyper Luminal`
+   - *Chaining `ActiveStomp.qml` without exceeding `15288` B raw:* Strip redundant comments/whitespace selectively (`idx >= 3` preserving the header lines) before adding all 6 `.replace(...)` calls, then binary-search `paDd`-style QML trailing comment entropy for exact `2735` B zlib output.
 3. **Mandatory QV4 Cache Invalidation:** Qt Quick loads precompiled `qv4cdata` units before raw RCC QML unless invalidated. For every patched QML, either corrupt the UTF-16LE registered path (e.g. `ActiveStomp` -> `XctiveStomp`) or flip the `qv4cdata` magic header -> `qv4xdata`.
 4. **Unlocked Dev Tools & CPU Overlay (`core/dev_ui_cpu_patch.h`):** Enables `RedirCtrl EnableDevAccess` at `0x55d1ac`, `ShowCPUTime` at `0x5e3e78`, and patches `GlobalSettings.qml`, `EngineInfo.qml`, `BlockDetails.qml`, plus QV4 invalidations.
 

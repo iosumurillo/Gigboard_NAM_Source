@@ -10,9 +10,14 @@
 | `nam_process_amp` | `82 LEAD 800 Bright` + Custom Amps | Routes stock `amp_type 0..52` + Custom Amps `53..62` + power-amp / reactive-load / sag |
 | `nam_process_cab` | Stock Cab block | Post-cab breakup, early reflections, all-pass phase/delay + **Global `AnalogBloomChannel`** |
 | `nam_process_ir` | IR / IR (1024) block | Conservative coil/air enhance + **Global `AnalogBloomChannel`** |
-| `nam_process_wake_chorus` | Additive `Wake Chorus` (`FX_ID 168`) | 8-voice quadrature chorus/vibrato + parallel clean polyphonic sub-octave (`dsp_wake_chorus.h`) |
+| `nam_process_wake_chorus` | Additive `Wake Chorus` (`FX_ID 168`) | 8-voice quadrature chorus/vibrato + parallel flip-flop sub-octave (`dsp_wake_chorus.h`) |
+| `nam_process_rockstar_chorus` | Additive `RockStar` (`FX_ID 169`) | 80s Tri-Stereo Chorus: 3 parallel L/C/R BBD lines (`dsp_rockstar_chorus.h`) |
+| `nam_process_space_tape` | Additive `Space Tape` (`FX_ID 170`) | Multi-head stereo Tape Echo + hysteresis (`dsp_tape_echo.h`) |
+| `nam_process_delay_2290` | Additive `2290 Dynamic` (`FX_ID 171`) | Dynamic stereo delay w/ polarity flip & ducking (`dsp_delay_2290.h`) |
+| `nam_process_memory_bbd` | Additive `Memory BBD` (`FX_ID 172`) | Compander + 4th-order Butterworth BBD delay (`dsp_bbd_delay.h`) |
+| `nam_process_hyper_luminal` | Additive `Hyper Luminal` (`FX_ID 173`) | Hybrid BUS / FET / SYM stereo compressor w/ pre-Output Blend (`dsp_hyper_luminal.h`) |
 | `nam_resolve_amp_ui_desc` / `_tag` | `trampoline_ui.bin` | Custom amp parameter labels/tags (`IDs 53..62`) |
-| `nam_resolve_fx_ui_desc` | `trampoline_wake.bin` | `Wake Chorus` parameter descriptors (`Rate`, `Depth`, `Mix`, `Octave`, sync) |
+| `nam_resolve_fx_ui_desc` | `trampoline_wake.bin` | Relabeled parameter descriptors (`relabel_ui_prop`) for all 6 custom FX (`IDs 168..173`) |
 
 ### Audio-Thread Invariants
 - Never allocate, lock a contended mutex, or touch disk in `nam_process_*`.
@@ -75,12 +80,33 @@ Applied post-Cab (`nam_process_cab`) and post-IR (`nam_process_ir`) so **every r
 
 ---
 
-## 5. Wake Chorus DSP (`patch/dsp_wake_chorus.h` + `nam_process_wake_chorus`)
+## 5. Custom Additive FX DSP Suite (`FX_ID 168..173`)
 
-- **ChorusEngine ABI & Bypass Polarity:** `+0x26b` is the **bypass** byte (`0 = ACTIVE / ON`, `non-zero = BYPASSED / OFF` — verified in `ChorusEngine::process` `0x2df424` and `AnxietyOD::process`). Alt-bus routing uses `+0x2bf` + `(*flags & 0x04000000)`. When stereo output is produced (`out_r != nullptr`), `nam_process_wake_chorus` must set `*flags = (*flags & ~0x00ff0000u) | 0x00020000u` so HeadRush's downstream graph accepts stereo from mono or stereo inputs.
-- **8-Voice Multi-Tap & 4 Asymmetric LFOs:** Single shared `8192`-sample circular delay buffer with Hermite 4-point cubic interpolation and 8 non-uniform prime/golden base delays `{6.13, 8.27, 10.91, 13.73, 16.97, 20.53, 24.11, 27.97} ms` (`6..28 ms`). Four non-integer-ratio (`1.00x, 1.13x, 1.29x, 1.47x`) hybrid sine-triangle LFOs sweep `0.15..6.0 Hz` (`Rate`, `±0..3.5 ms` `Depth`), each driving a `+1 / -1` polarity pair panned across `[-1.0, +0.7, -0.4, +0.15, -0.15, +0.4, -0.7, +1.0]` with constant-power stereo panning.
-- **Filtered Analog Flip-Flop Sub-Octave (`-1 oct`):** Parallel Schmitt zero-crossing flip-flop divider behind a `420 Hz` pre-LPF, `350 Hz` soft-resonant LPF (`Q=1.15`), `4 ms / 85 ms` envelope follower, `tanh` saturation, and `60 Hz HPF .. 800 Hz LPF` conditioning; blended by `Octave` (`0..1`) with `0.20x` injection into the chorus buffer.
-- **BBD Conditioning & Mix Balance:** Chorus bus passes `100 Hz HPF -> 5.8 kHz 2nd-order LPF -> mild tanh warmth`; `Mix` sweeps equal-power Dry/Wet from `100% Dry` (`0%`) to `100% Wet` pure 8-voice vibrato/ensemble (`100%`) with 1-pole (`25 Hz`) parameter smoothing and a `64`-sample clickless engage ramp.
+### Common FX Engine ABI & Stereo Safety
+- **Bypass Polarity (`+0x26b`):** `0 = ACTIVE (ON)`, `non-zero = BYPASSED (OFF)` across Chorus, Tape Echo, Dyn Delay, BBD Delay, and DynIII Comp engines. Alt/trails bus routing uses `+0x2bf` + `(*flags & 0x04000000)`.
+- **Stereo Channel Advertisement (`*flags`):** Whenever true stereo output is generated (`out_r != nullptr`), set `*flags = (*flags & ~0x00ff0000u) | 0x00020000u` so downstream HeadRush graph nodes preserve both channels even from mono inputs.
+
+### Pedal DSP Topologies
+1. **Wake Chorus (`patch/dsp_wake_chorus.h`, `FX_ID 168`):**
+   - Shared `8192`-sample Hermite cubic ring buffer, 8 prime/golden delays (`6..28 ms`), 4 non-integer-ratio (`1.00x, 1.13x, 1.29x, 1.47x`) hybrid sine-triangle LFOs driving `+1/-1` pairs panned across `[-1.0..+1.0]` with constant-power panning.
+   - Parallel Schmitt zero-crossing flip-flop `-1 oct` divider (`420 Hz` pre-LPF, `350 Hz` `Q=1.15` LPF, `4/85 ms` envelope, `60..800 Hz` BPF), BBD coloring (`100 Hz HPF -> 5.8 kHz LPF -> mild tanh`), 1-pole (`25 Hz`) smoothing, and `64`-sample clickless engage fade.
+2. **RockStar (`patch/dsp_rockstar_chorus.h`, `FX_ID 169`):**
+   - 80s Dimension-D / Tri-Stereo Chorus: 3 parallel modulated L/C/R delay lines (`5..15 ms` base, `±3 ms` excursion) with center voice mixed `-3 dB` phase-inverted into L/R for mono-compatible widening.
+   - 3 hybrid sine-triangle LFOs (`0.1..5.0 Hz`) locked `120°` (`2pi/3`) apart with `0.05 Hz` drift; pre/post BBD conditioning (`7 kHz` 2nd-order Butterworth anti-alias + `+6 dB @ 2 kHz` pre-emphasis -> `-6 dB @ 2 kHz` de-emphasis + `6.5 kHz` LPF), asymmetric `tanh` MN3007 clipping, `120 Hz` wet-only HPF, and 1st-order All-Pass stereo phase widening.
+3. **Space Tape (`patch/dsp_tape_echo.h`, `FX_ID 170`):**
+   - Multi-head stereo tape echo with Hermite cubic circular buffer, 3 heads (`1.0x / -0.4`, `1.5x / +0.4`, `2.0x / 0.0`), slow `0.6–1.5 Hz` Wow + drift, `6–12 Hz` Flutter, and low-passed Crinkle micro-impulses.
+   - Feedback loop chain: `110 Hz` 1-pole HPF -> `Q = 0.85` `1.8–5.5 kHz` resonant head-bump LPF (Tape Age) -> asymmetric `tanh` hysteresis + `soft_limit` preventing harsh digital clipping up to `110%` feedback self-oscillation.
+4. **2290 Dynamic (`patch/dsp_delay_2290.h`, `FX_ID 171`):**
+   - Dual / Ping-Pong precision stereo digital delay with independent R/L subdivision ratio and `-1.0` Right-channel polarity inversion widening trick.
+   - Quadrature sine pitch modulation (`0.2–3.0 Hz`), `90 Hz–6.5 kHz` feedback BPF, and dry-input Envelope Follower (`5 ms` attack, `80–400 ms` release) applying `0..-18 dB` dynamic ducking to repeats.
+5. **Memory BBD (`patch/dsp_bbd_delay.h`, `FX_ID 172`):**
+   - BBD analog delay featuring `2:1` / `1:2` compander (`50 ms` release), 4th-order cascaded Butterworth LPF (`2.2 kHz` DM-2 .. `3.5 kHz` DMM, `Q1=0.5412`, `Q2=1.3066`) + `+2.5 dB @ 400 Hz` warmth + `75 Hz` HPF, smoothed triangle LFO, and warm asymmetric saturation.
+6. **Hyper Luminal (`patch/dsp_hyper_luminal.h`, `FX_ID 173`):**
+   - Sidechain `20–200 Hz` 1st-order `SC_HPF` before envelope detection; 3 topologies:
+     - `Mode 0 BUS` (SSL G-Bus Feed-Forward `10 ms` RMS, `2 dB` knee, `10–30 ms` attack, dual-RC Auto-Release).
+     - `Mode 1 FET` (1176 Feed-Back Peak, `0.05–0.8 ms` attack, `50–800 ms` release, `ALL` British Mode asymmetric knee + even-harmonic `tanh` VCA saturation + `10 Hz` DC blocker).
+     - `Mode 2 SYM` (70% RMS / 30% Peak, `8 dB` soft knee, `+1 dB @ 250 Hz` shelf + `12.5 kHz` LPF on compressed wet path only).
+   - Coupled `Compression` (`0..-36 dB` + proportional Auto-Makeup Gain), macro `Time`, pre-Output `Blend` (`0%` = transparent clean boost), and smoothed `Output` (`-12..+18 dB`).
 
 ---
 

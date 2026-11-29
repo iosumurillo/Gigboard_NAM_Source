@@ -4,9 +4,11 @@ description: >-
   Complete architectural blueprint and engineering runbook for modding HeadRush
   Gigboard (HG02 / FW 2.7) Linux ARMv7-A firmware and creating new custom
   additive FX pedals & amps: FIT/XZ/ext4 pipeline, non-PIE Evil ELF vtable &
-  26-site detour patching, LD_PRELOAD scoping, additive amps (53-62) and custom
-  FX creation (8-voice Wake Chorus FX_ID 168 / ModFac 92, ProxyParam binding,
-  stereo *flags & bypass ABI, dedicated PNG RCC slots, QML & .block presets),
+  28-site detour patching, lazy .bss vtable cloning, OOB-safe ParamGroup slot
+  aliasing, LD_PRELOAD scoping, additive amps (53-62) and 6-pedal custom FX
+  suite (FX_ID 168..173 / ModFac 92..97: Wake Chorus, RockStar, Space Tape,
+  2290 Dynamic, Memory BBD, Hyper Luminal; ProxyParam binding, stereo *flags &
+  bypass ABI, 6 dedicated PNG RCC slots, QML & .block presets),
   NAM A2 NEON inference, Reactive Load + Analog Bloom DSP, ASan/UBSan host DSP
   testing, SA_SIGINFO boot diagnostics, and Windows SFX repacking. Use whenever
   modifying, debugging, creating new effects for, verifying, or extending any
@@ -15,7 +17,7 @@ description: >-
 
 # HeadRush Gigboard (HG02 / FW 2.7) Firmware & DSP Modding Skill
 
-This skill captures the complete reverse-engineered architecture, DSP design, invariants, and build/verify/repack workflows of the HeadRush Gigboard NAM + Custom Amps + Reactive Load + Wake Chorus mod.
+This skill captures the complete reverse-engineered architecture, DSP design, invariants, and build/verify/repack workflows of the HeadRush Gigboard NAM + Custom Amps + Reactive Load + 6-Pedal Custom FX Suite mod.
 
 ## Knowledge Map (Load On Demand)
 
@@ -24,11 +26,11 @@ Read only the reference file relevant to your current task:
 1. **Firmware Container, Non-PIE ELF Patching, UI/RCC/QV4 & Crash Diagnostics**
    - Read [firmware-and-elf-architecture.md](./references/firmware-and-elf-architecture.md) when touching `core/*`, `patch/trampoline_*.S`, `patch/nam_preload.cpp`, QML/PNG assets, `evil.db`, or debugging boot/load crashes.
 2. **Real-Time DSP, NAM A2 Engine, Reactive Load, Analog Bloom & Live USB Config**
-   - Read [dsp-and-nam-architecture.md](./references/dsp-and-nam-architecture.md) when modifying `patch/nam_hook.cpp`, `patch/ReactiveLoadSimulator.*`, `patch/NamLoadCalibrator.*`, `patch/dsp_*.h`, custom amp models (`53..62`), or Wake Chorus DSP (`dsp_wake_chorus.h`).
+   - Read [dsp-and-nam-architecture.md](./references/dsp-and-nam-architecture.md) when modifying `patch/nam_hook.cpp`, `patch/ReactiveLoadSimulator.*`, `patch/NamLoadCalibrator.*`, `patch/dsp_*.h`, custom amp models (`53..62`), or custom FX DSP (`dsp_wake_chorus.h`, `dsp_rockstar_chorus.h`, `dsp_tape_echo.h`, `dsp_delay_2290.h`, `dsp_bbd_delay.h`, `dsp_hyper_luminal.h`).
 3. **WSL ARM Build, Host Tests, Binary Verification & Windows SFX Repacking**
    - Read [build-verify-repack-runbook.md](./references/build-verify-repack-runbook.md) when compiling ARM blobs, building `gui-core-cli-wake-chorus`, running host/image checks, or building a release `.exe`.
 4. **Creating New Custom Additive FX Pedals (End-to-End Playbook)**
-   - Read [additive-fx-creation-playbook.md](./references/additive-fx-creation-playbook.md) whenever designing, wiring, skinning, debugging, or verifying a new custom additive FX pedal (`FX_ID >= 168`): ABI/bypass/`*flags` discovery, 26-site ELF dispatch, multi-tap/LFO/sub-octave DSP patterns, dedicated unused PNG RCC slots, QML mappings, presets, and the 4-tier verification gate.
+   - Read [additive-fx-creation-playbook.md](./references/additive-fx-creation-playbook.md) whenever designing, wiring, skinning, debugging, or verifying a new custom additive FX pedal (`FX_ID >= 168`): ABI/bypass/`*flags` discovery, 28-site multi-category ELF dispatch, lazy `.bss` vtable cloning, OOB-safe `r7=168` slot aliasing, multi-tap/LFO/delay/compressor DSP patterns, dedicated unused PNG RCC slots, QML mappings, presets, and the 4-tier verification gate.
 
 ## Non-Negotiable Architecture Invariants
 
@@ -52,16 +54,17 @@ Violating any of these causes silent bricks, infinite boot-splash loops, UI free
    - Preserve backup branch `backup/pre-reactive-load` (`e0ff967`) and tag `backup-pre-reactive-load`.
    - Never commit `scratch/`, `firmware_rootfs/`, `build-wsl.zip`, or `.exe` binaries.
    - Always strip the PE32 Authenticode Security directory after swapping `Update.img` in a 7-Zip SFX `.exe`, then verify `7z t` and byte-exact `Update.img` SHA-256 extraction.
-7. **Dedicated `ProxyParam` Vector & `[r4+120]` Slot Protection for Additive FX:**
-   - Every additive FX registered via `0x55e38c` (`fxmap_insert`) and `0x55b8cc` (`fxdir_insert`) must use a dedicated zero-initialized 12-byte `std::vector<ProxyParam*>` in `.bss` (never reuse a template FX vector like `[sp+0x1f8]`), otherwise `0x55b8cc` pairs the new FX's proxies against subsequent FXs' parameter names and `/Engine/Patch/<FX>/*` falls back to 104-byte blank placeholder params in `0x4c6fa8`.
-   - `stub_fxmap_add` must also save, zero, and restore `[r4+120][168]` (which holds `'Input'` in Evil's 171-slot internal array `0..170`) around calling `0x55e38c(..., fx_id=168)` so `0x55e4b0` does not `unref` `'Input'`.
-   - **CRITICAL:** `ProxyParam` (`0x4d6c28`) stores Engine 1/2 endpoints in `[proxy+124][0..1]` (`0x55b8cc`) but forwards `getValue`/`setValue`/`isEnabled` through `[proxy+120]`, which initializes to `NULL`. `PatchEngine::selectActiveEngine` (`0x3d3a74`, called at boot `0x5c6480` and gapless rig switch `0x0bfcc0`) **must** invoke `0x578684` (`ProxyParam::selectActiveEngine` `0x4c69bc`) on `wake_proxy_vec` via detour #26 (`0x3d47b0` -> `stub_proxy_engine_switch`), otherwise controls remain blank/uneditable and `On` stays permanently bypassed.
+7. **Dedicated `ProxyParam` Vector, OOB-Safe `r7=168` Aliasing & Lazy `.bss` Vtable Cloning:**
+   - Every additive FX registered via `0x55e38c` (`fxmap_insert`) and `0x55b8cc` (`fxdir_insert`) must use its own dedicated zero-initialized 12-byte `std::vector<ProxyParam*>` in `.bss` (at `.bss + 56*k + 40`, never reusing a template FX vector like `[sp+0x1f8]`), otherwise `0x55b8cc` pairs the new FX's proxies against subsequent FXs' parameter names and `/Engine/Patch/<FX>/*` falls back to 104-byte blank placeholder params in `0x4c6fa8`.
+   - **OOB-Safe `[r4+120]` Slot Guard:** Evil's internal `ParamGroup*` vector `[r4+120]` only has **171** slots (`0..170`: `0..166` stock FX, `167=FX-Loop`, `168=Input`, `169=Output`, `170=Rig`). Passing `fx_id >= 171` directly to `0x55e38c` corrupts the heap out of bounds. `stub_fxmap_add` must pass `r7 = 168` for **every** custom FX (`>= 168`), saving `[r4+120][168]` (`'Input'`), zeroing it so `0x55e4b0` does not `unref` `'Input'`, storing the returned `ParamGroup*` at `.bss + 56*k + 52` (`+44` from block slot base), and restoring `'Input'`.
+   - **Lazy `.bss` Vtable Self-Cloning (Cave Budget):** Because Evil's remaining inter-segment R+E code cave (`0x2fedcf4..0x2feeaf8`) only has `~3300 B` free, all `12` cloned vtables (`1752 B` = `6 x 292 B`) live in `.bss` (`2088 B` total `.bss`: `336 B` FX slots + `1752 B` vtables) and are lazily copied at runtime by `clone_vtable_if_zero` (preserving the 36-byte Itanium prefix `[-9..-1]`), keeping `trampoline_wake.bin` at `3204 B` (`96 B` headroom).
+   - **CRITICAL:** `ProxyParam` (`0x4d6c28`) stores Engine 1/2 endpoints in `[proxy+124][0..1]` (`0x55b8cc`) but forwards `getValue`/`setValue`/`isEnabled` through `[proxy+120]`, which initializes to `NULL`. `PatchEngine::selectActiveEngine` (`0x3d3a74`, called at boot `0x5c6480` and gapless rig switch `0x0bfcc0`) **must** invoke `0x578684` (`ProxyParam::selectActiveEngine` `0x4c69bc`) across all 6 custom `proxy_vec` instances via detour #26 (`0x3d47b0` -> `stub_proxy_engine_switch`), otherwise controls remain blank/uneditable and `On` stays permanently bypassed.
 
 ## Standard End-to-End Flow
 
 1. Edit DSP (`patch/*`) or ELF/pipeline code (`core/*`).
-2. Validate DSP math & edge cases with the 6 host C++ tests (and ASan/UBSan on new DSP modules).
-3. Rebuild ARM blobs in WSL via `scripts/build_blobs_native.sh` (or assemble single changed `.S` stubs directly and `touch` unchanged blobs to skip Docker rebuilds).
-4. Rebuild `gui-core-cli-wake-chorus` via CMake and generate `scratch/Update_triple_crown_dev_test.img` (`--model gigboard --instances 4`).
-5. Run `scratch/verify_patched_img.py` (7/7 checks) and `verify_wake_detours.py` (`26/26` detours including `0x3d47b0` proxy active-engine switch, 36-byte vtable prefixes, `wake_proxy_vec`/Input-guard, QML artwork decompression, dedicated `Other.png` KokoroSW artwork vs untouched stock `Chorus.png`, 8 preset seeders, and `e2fsck -fn`).
+2. Validate DSP math & edge cases with the host C++ tests (`ASan/UBSan` clean across `44.1 / 48 / 96 kHz` on `test_delays_host`, `test_hyper_luminal_host`, and amp/cab tests).
+3. Rebuild ARM blobs in WSL via `scripts/rebuild_blobs_wsl.sh` / `scripts/build_blobs_native.sh` (or assemble single changed `.S` stubs directly and `touch` unchanged blobs to skip Docker rebuilds).
+4. Rebuild `gui-core-cli-wake-chorus` via CMake (`build-wake-chorus`) and generate `scratch/Update_triple_crown_dev_test.img` (`--model gigboard --instances 4`).
+5. Run `scratch/verify_patched_img.py` (7/7 checks) and `verify_wake_detours.py` (`28/28` detours including `0x3a653c`, `0x3d47b0`, Delay `0x05a194`, Eq/Dyn `0x059e7c`, `3x 0xa8` `kBoundsPatches`, OOB-safe `r7=168` guard, `12` cloned vtables, QML dual-length decompression for all 6 FX `.replace(...)` rules, `6` dedicated spare PNG slots `Other`/`Amp`/`Cab`/`IR2`/`IR (1024)2`/`Capo` with stock PNGs untouched, `40` preset seeders, `7` launcher env slots, and `e2fsck -fn`).
 6. Repack `release/HeadRush gigboard Firmware Updater (NAM + Reactive Load + Wake Chorus).exe`, strip PE Authenticode, and verify `7z t` + round-trip `Update.img` SHA-256.
