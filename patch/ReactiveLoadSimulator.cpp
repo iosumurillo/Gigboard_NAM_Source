@@ -540,7 +540,7 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
   ChannelState& ch = channels_[static_cast<std::uint32_t>(chIndex)];
   const float sagNorm = std::min(ch.sagCoupledEnv, 1.0f);
 
-  // --- Stage 1: 1/f-weighted Output Transformer core hysteresis + sag-coupled soft saturation ---
+  // --- Stage 1: 1/f-weighted Output Transformer core soft saturation (slope-normalized for 0 dB unity) ---
   const float vFlux = fluxG_ * (dry - ch.fluxLpState);
   const float xFlux = ch.fluxLpState + vFlux;
   ch.fluxLpState = flushDenormal(xFlux + vFlux);
@@ -548,9 +548,12 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
   float xOt = dry;
   if (otDrive_ > 0.0f)
   {
-    const float otDriveEff = otDrive_ * (1.0f + 0.35f * sagNorm);
-    const float hDrive = otDriveEff * (xFlux + config_.otHysteresis * ch.otHystState);
-    const float yFlux = (fastTanhC1(hDrive + otBias_) - otBiasSat_) * otSlopeInv_;
+    const float sagScale = 1.0f + 0.15f * sagNorm;
+    const float otDriveEff = otDrive_ * sagScale;
+    const float hyst = config_.otHysteresis * ch.otHystState;
+    const float hDrive = otDriveEff * (xFlux + hyst);
+    // Divide by sagScale so small-signal unity slope is preserved even under heavy sag (zero bass boom!)
+    const float yFlux = (fastTanhC1(hDrive + otBias_) - otBiasSat_) * (otSlopeInv_ / sagScale) - hyst;
     ch.otHystState = flushDenormal(ch.otHystState + otHystAlpha_ * (yFlux - ch.otHystState));
     const float deltaNl = yFlux - xFlux;
     const float deltaDcFree = deltaNl - ch.dcX1 + dcR_ * ch.dcY1;
@@ -559,9 +562,8 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
     xOt = dry + ch.dcY1;
   }
 
-  // --- Stage 1.5: Bidirectional Back-EMF -> Power-Amp NFB pushback (strictly passive loop) ---
-  const float bemfGain = config_.backEmfCoupling * (1.0f - 0.5f * smDamping_.current) * smThump_.current;
-  const float xCoupled = xOt - bemfGain * ch.backEmfState;
+  // Keep full-band signal phase-pure (no comb-filtering subtraction); Back-EMF couples via sag/damping envelopes
+  const float xCoupled = xOt;
 
   // --- Stage 2: Dynamically modulated mechanical resonance tank Z_res(s) via TPT ZDF-SVF ---
   const float envThermal = std::sqrt(std::max(ch.envThermalSq, 0.0f));

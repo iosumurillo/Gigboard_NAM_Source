@@ -16,11 +16,11 @@ struct CabEnhanceParams
   float phase_deg = 0.0f;   // 0.0..180.0 continuous all-pass phase shift at pivot
   float phase_hz = 200.0f;  // 40.0..2000.0 pivot frequency (Hz)
   float delay_ms = 0.0f;    // 0.0..50.0 sub-sample alignment delay (ms)
-  float analog_harmonics = 0.40f; // 0.0..1.0 band-limited 2x-oversampled 2f0/3f0 harmonic bloom
-  float analog_sustain = 0.18f;   // 0.0..1.0 parallel upward micro-sustain on decaying tails
-  float analog_console = 0.32f;   // 0.0..1.0 2x-oversampled console/tape output transformer
-  float presence_db = 1.8f;       // 0.0..4.0 dB real 12" speaker vocal presence @ 2.5 kHz (Q=0.85)
-  float hicut_hz = 5400.0f;       // 0.0=off or 3500..12000 Hz smooth 12 dB/oct acoustic cone roll-off
+  float analog_harmonics = 0.15f; // 0.0..1.0 subtle harmonic sheen
+  float analog_sustain = 0.00f;   // 0.0..1.0 OFF by default -> preserves natural pick dynamics
+  float analog_console = 0.12f;   // 0.0..1.0 light console warmth
+  float presence_db = 0.8f;       // -3.0..4.5 dB subtle open 12" speaker presence @ 2.6 kHz (Q=0.70)
+  float hicut_hz = 7500.0f;       // 0.0=off or 3500..12000 Hz gentle ultrasonic fizz roll-off
 };
 
 /**
@@ -392,11 +392,13 @@ struct CabPostStage
   // Stage 2: Global Analog Bloom
   AnalogBloomChannel bloom_ch[kMaxChannels]{};
 
-  // Stage 2.5: Real 12" Speaker Vocal Presence (2.5 kHz, Q=0.85) + Acoustic Cone Roll-Off (12 dB/oct LPF)
+  // Stage 2.5: Subtle Open Speaker Presence (2.6 kHz, Q=0.70) + Gentle Ultrasonic Fizz Roll-Off
+  // NOTE: All members MUST be zero-initialized so InstancePool<CabPostStage, 16> stays in .bss (NOBITS)!
   BiquadTdf2 voice_pres[kMaxChannels]{};
   BiquadTdf2 voice_hicut[kMaxChannels]{};
-  float pres_db_cached = -99.0f;
-  float hicut_hz_cached = -1.0f;
+  float pres_db_cached = 0.0f;
+  float hicut_hz_cached = 0.0f;
+  bool voicing_configured = false;
 
   // Stage 3: Early reflections ring buffers (1024 samples = >21 ms @ 48 kHz)
   static constexpr size_t kErBufSize = 2048; // supports up to 96 kHz
@@ -433,8 +435,9 @@ struct CabPostStage
     er_widx = 0;
     er_mix_cur = 0.0f;
     fs_cached = 0.0f;
-    pres_db_cached = -99.0f;
-    hicut_hz_cached = -1.0f;
+    pres_db_cached = 0.0f;
+    hicut_hz_cached = 0.0f;
+    voicing_configured = false;
     was_active = false;
   }
 
@@ -455,14 +458,14 @@ struct CabPostStage
   void ensure_voicing(float fs, float presence_db, float hicut_hz)
   {
     const float p_clamped = std::clamp(presence_db, -3.0f, 4.5f);
-    if (std::fabs(p_clamped - pres_db_cached) > 0.02f)
+    if (!voicing_configured || std::fabs(p_clamped - pres_db_cached) > 0.02f)
     {
       for (size_t c = 0; c < kMaxChannels; ++c)
-        voice_pres[c].set_peaking(fs, 2500.0f, 0.85f, p_clamped);
+        voice_pres[c].set_peaking(fs, 2600.0f, 0.70f, p_clamped);
       pres_db_cached = p_clamped;
     }
     const float hc_clamped = (hicut_hz >= 3000.0f) ? std::clamp(hicut_hz, 3500.0f, std::min(12000.0f, 0.42f * fs)) : 0.0f;
-    if (std::fabs(hc_clamped - hicut_hz_cached) > 5.0f)
+    if (!voicing_configured || std::fabs(hc_clamped - hicut_hz_cached) > 5.0f)
     {
       if (hc_clamped >= 3500.0f)
       {
@@ -471,6 +474,7 @@ struct CabPostStage
       }
       hicut_hz_cached = hc_clamped;
     }
+    voicing_configured = true;
   }
 
   void process_breakup(float* buf, int32_t n, size_t ch, float breakup, float fs)

@@ -3666,8 +3666,8 @@ void write_default_cfg_if_missing(const char* path)
         "# cab_phase_deg = 0.0             # 0.0 .. 180.0 continuous All-Pass phase rotation\n"
         "# cab_phase_hz = 200.0            # 40.0 .. 2000.0 All-Pass pivot Hz\n"
         "# cab_delay_ms = 0.0              # 0.0 .. 50.0 sub-sample alignment delay (ms)\n"
-        "# cab_presence_db = 1.8           # -3.0 .. 4.5 dB real 12\" speaker vocal presence @ 2.5 kHz\n"
-        "# cab_hicut_hz = 5400.0           # 0=off, or 3500..12000 Hz smooth 12 dB/oct cone roll-off\n"
+        "# cab_presence_db = 0.8           # -3.0 .. 4.5 dB subtle open speaker presence @ 2.6 kHz\n"
+        "# cab_hicut_hz = 7500.0           # 0=off, or 3500..12000 Hz gentle ultrasonic fizz roll-off\n"
         "\n"
         "# IR / IR (1024) Loader Enhancement\n"
         "ir_enable = true\n"
@@ -3678,8 +3678,8 @@ void write_default_cfg_if_missing(const char* path)
         "# ir_phase_deg = 0.0              # 0.0 .. 180.0\n"
         "# ir_phase_hz = 200.0\n"
         "# ir_delay_ms = 0.0               # 0.0 .. 50.0 ms\n"
-        "# ir_presence_db = 1.2            # -3.0 .. 4.5 dB vocal presence @ 2.5 kHz\n"
-        "# ir_hicut_hz = 6200.0            # 0=off, or 3500..12000 Hz smooth fizz roll-off\n"
+        "# ir_presence_db = 0.5            # -3.0 .. 4.5 dB subtle presence @ 2.6 kHz\n"
+        "# ir_hicut_hz = 8500.0            # 0=off, or 3500..12000 Hz gentle fizz cleanup\n"
         "\n"
         "# Global Analog Bloom (2x-oversampled Harmonics + Console; sustain=0 preserves full dynamics)\n"
         "analog_bloom = studio             # off | subtle | studio | lush\n"
@@ -4087,7 +4087,7 @@ void apply_amp_output_stage(void* this_, const uint8_t* self, int32_t amp_type, 
   rp.cab_resonance_peak = cfg.reactive_cab_peak;
   rp.voice_coil_inductance = cfg.reactive_inductance;
   rp.poweramp_damping = default_damping_for_route(amp_type, route, cfg.poweramp_topo_override);
-  rp.speaker_thump_dyn = 0.55f;
+  rp.speaker_thump_dyn = 0.40f;
   rp.transformer_sat = cfg.reactive_transformer_sat;
   rp.nfb_presence = std::clamp(pres01 * cfg.reactive_nfb_presence_scale, 0.0f, 1.0f);
   rp.nfb_depth = std::clamp(depth01 * cfg.reactive_nfb_depth_scale, 0.0f, 1.0f);

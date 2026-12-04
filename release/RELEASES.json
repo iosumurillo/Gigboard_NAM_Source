@@ -154,5 +154,17 @@
     "update_img_bytes": 58264731,
     "update_img_sha256": "1ab973bcf78a8f028244960888a9fac550a68e41ca93da4cad2bc68346e587a0",
     "notes": "Add real 12-inch speaker vocal presence (+1.8 dB @ 2.5 kHz, Q=0.85) + smooth 12 dB/oct acoustic cone roll-off (5.4 kHz Cab / 6.2 kHz IR killing >5 kHz digital fizz), disable upward analog_sustain and reduce stacked compression (19.49 dB output span on 20 dB input) for wide-open natural tube dynamics"
+  },
+  {
+    "version": "1.2.4",
+    "timestamp": "2026-12-04T14:02:27+01:00",
+    "branch": "main",
+    "commit": "39f759b",
+    "label": "RealAmpFeel-v2.8-Natural",
+    "filename": "HeadRush gigboard Firmware Updater (RealAmpFeel-v2.8-Natural) v1.2.4 (20261204-39f759b).exe",
+    "exe_bytes": 59572181,
+    "update_img_bytes": 58268771,
+    "update_img_sha256": "1c5eb2a1c2203b27a339e669b4ce4b83b44dd7a6f30345005862e18ec5ad90a1",
+    "notes": "Restore natural phase-pure tone & clean .bss: fix ReactiveLoad otSlopeInv_ sag gain bug (+2.6dB nonlinear bass distortion), remove phase-lagged backEmf comb-filtering, disable coneBl IM distortion, fix CabPostStage .data bloat (2.53MB->1.15MB), soften Cab voicing (+0.8dB @ 2.6kHz / 7.5kHz gentle LPF), fix BLOOM_STUDIO preset overwriting analog_sustain=0"
   }
 ]

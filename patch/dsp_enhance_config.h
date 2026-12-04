@@ -47,8 +47,8 @@ struct DspEnhanceConfig
   bool reactive_on_custom = true;
   bool reactive_on_nam = true;
   bool reactive_on_nam_pedal = false;
-  float reactive_mix_stock = 0.75f;          // 0.0..1.0 (full musical v2.8 coupled feel on all stock amps)
-  float reactive_mix_custom = 0.85f;         // 0.0..1.0 (customs lack cab load natively)
+  float reactive_mix_stock = 0.55f;          // 0.0..1.0 (balanced natural feel on stock amps)
+  float reactive_mix_custom = 0.75f;         // 0.0..1.0 (customs lack cab load natively)
   float reactive_mix_nam = 1.00f;            // 0.0..1.0 scaling applied on calibrated NAM mix
   float reactive_sweetener_mix = 0.00f;      // 0.0..0.30 Case 3 sweetener mix when NAM already has reactive load
   float reactive_cab_freq_hz = 0.0f;         // 0.0 = auto/preset/NAM, or 65.0..140.0 Hz manual override
@@ -56,14 +56,14 @@ struct DspEnhanceConfig
   float reactive_inductance = 0.50f;         // 0.0..1.0
   float reactive_damping = -1.0f;            // -1.0 = auto, or 0.0..1.0 manual override
   float reactive_thump_dyn = -1.0f;          // -1.0 = auto, or 0.0..1.0 manual override
-  float reactive_transformer_sat = 0.22f;    // 0.0..1.0 transparent on soft picking, warm OT bloom on hard attack
+  float reactive_transformer_sat = 0.20f;    // 0.0..1.0 transparent on soft picking, warm OT bloom on hard attack
   float reactive_nfb_presence_scale = 0.35f; // 0.0..1.0 amp UI Presence coupling into NFB loop
   float reactive_nfb_depth_scale = 0.35f;    // 0.0..1.0 amp UI Depth/Resonance coupling into NFB loop
-  float reactive_f0_shift = 0.16f;           // 0.0..0.30 dynamic Kms(x) f0 upward shift on heavy excursion
-  float reactive_bemf_coupling = 0.16f;      // 0.0..0.22 bidirectional Back-EMF -> NFB pushback
-  float reactive_ot_hysteresis = 0.10f;      // 0.0..0.25 OT core B-H magnetic lag hysteresis
-  float reactive_sag_damping = 0.12f;        // 0.0..0.40 gentle coupled sag -> dynamic Rout relaxation
-  float reactive_cone_bl = 0.08f;            // 0.0..0.35 subtle asymmetric BL(x) cone elasticity
+  float reactive_f0_shift = 0.12f;           // 0.0..0.30 natural Kms(x) f0 lift on heavy palm mutes
+  float reactive_bemf_coupling = 0.00f;      // 0.0..0.22 phase-pure default (0.0)
+  float reactive_ot_hysteresis = 0.06f;      // 0.0..0.25 subtle OT core B-H warmth
+  float reactive_sag_damping = 0.10f;        // 0.0..0.40 gentle sag -> Rout damping relaxation
+  float reactive_cone_bl = 0.00f;            // 0.0..0.35 0.0 default -> zero midrange intermodulation
 
   // Stock Amp -> Tube Power Amp + Reactive Speaker Impedance + NFB
   bool poweramp_enable = true;
@@ -82,8 +82,8 @@ struct DspEnhanceConfig
   float cab_phase_deg = 0.0f;  // 0.0..180.0 continuous all-pass phase shift at pivot
   float cab_phase_hz = 200.0f; // 40.0..2000.0 pivot frequency (Hz) for continuous phase shift
   float cab_delay_ms = 0.0f;   // 0.0..50.0 sub-sample alignment delay (ms)
-  float cab_presence_db = 1.8f;// -3.0..4.5 dB real 12" speaker vocal presence @ 2.5 kHz
-  float cab_hicut_hz = 5400.0f;// 0=off or 3500..12000 Hz smooth 12 dB/oct cone roll-off (kills >5kHz fizz)
+  float cab_presence_db = 0.8f;// -3.0..4.5 dB subtle open speaker presence @ 2.6 kHz (Q=0.70)
+  float cab_hicut_hz = 7500.0f;// 0=off or 3500..12000 Hz gentle ultrasonic fizz roll-off (preserves natural air)
 
   // IR / IR (1024) enhancement (conservative by default to preserve external IR captures)
   bool ir_enable = true;
@@ -94,14 +94,14 @@ struct DspEnhanceConfig
   float ir_phase_deg = 0.0f;   // 0.0..180.0
   float ir_phase_hz = 200.0f;  // Hz
   float ir_delay_ms = 0.0f;    // 0.0..50.0 ms
-  float ir_presence_db = 1.2f; // -3.0..4.5 dB gentle upper-mid vocal presence @ 2.5 kHz
-  float ir_hicut_hz = 6200.0f; // 0=off or 3500..12000 Hz smooth ultrasonic fizz roll-off
+  float ir_presence_db = 0.5f; // -3.0..4.5 dB subtle upper-mid openness @ 2.6 kHz
+  float ir_hicut_hz = 8500.0f; // 0=off or 3500..12000 Hz gentle ultrasonic fizz cleanup
 
   // Global Analog Bloom (2x-oversampled Harmonic Bloom + Parallel Upward Sustain + Console/Tape)
   int32_t analog_bloom_mode = BLOOM_STUDIO; // off | subtle | studio | lush
-  float analog_harmonics = 0.18f;           // 0.0..1.0 subtle harmonic sheen (zero compression)
+  float analog_harmonics = 0.15f;           // 0.0..1.0 subtle harmonic sheen (zero compression)
   float analog_sustain = 0.00f;             // 0.0..1.0 OFF by default -> preserves 100% natural pick dynamics
-  float analog_console = 0.14f;             // 0.0..1.0 light console warmth (no tape squashing)
+  float analog_console = 0.12f;             // 0.0..1.0 light console warmth (no tape squashing)
 };
 
 namespace detail
@@ -238,9 +238,9 @@ inline void apply_analog_bloom_preset(DspEnhanceConfig& cfg, int32_t mode)
     case BLOOM_STUDIO:
     default:
       cfg.analog_bloom_mode = BLOOM_STUDIO;
-      cfg.analog_harmonics = 0.48f;
-      cfg.analog_sustain = 0.40f;
-      cfg.analog_console = 0.42f;
+      cfg.analog_harmonics = 0.15f;
+      cfg.analog_sustain = 0.00f;
+      cfg.analog_console = 0.12f;
       break;
   }
 }
