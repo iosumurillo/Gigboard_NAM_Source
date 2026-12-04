@@ -30,7 +30,7 @@ mkdir -p "$WORK"
     -mfloat-abi=hard -DNAM_ENABLE_A2_FAST -DNAM_SAMPLE_FLOAT \
     -static-libstdc++ -static-libgcc \
     -I"$NAM_CORE" -I"$NAM_CORE"/NAM -I"$NAM_CORE"/Dependencies/eigen -I"$NAM_CORE"/Dependencies/nlohmann \
-    patch/nam_hook.cpp patch/ReactiveLoadSimulator.cpp patch/NamLoadCalibrator.cpp \
+    patch/nam_hook.cpp patch/fx_dispatch_11.S patch/ReactiveLoadSimulator.cpp patch/NamLoadCalibrator.cpp \
     "$NAM_CORE"/NAM/*.cpp "$NAM_CORE"/NAM/wavenet/*.cpp \
     -lpthread -o "$WORK"/libnam_hook.unstripped.so
 

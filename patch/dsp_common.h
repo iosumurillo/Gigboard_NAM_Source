@@ -334,7 +334,7 @@ struct InstancePool
     StateT state{};
   };
 
-  Slot slots[Capacity]{};
+  Slot slots[Capacity];
   std::atomic<uint32_t> calls{0};
 
   StateT* try_get(void* owner_ptr)
@@ -419,6 +419,26 @@ inline void compute_pan_gains(float pan, float& out_l, float& out_r)
   const float theta = (std::clamp(pan, -1.0f, 1.0f) + 1.0f) * (0.25f * kPi);
   out_l = std::cos(theta);
   out_r = std::sin(theta);
+}
+
+/**
+ * Studio rack parallel dry/wet mix (Analog Dry-Through):
+ *   mix in [0.0, 0.5]: dry = 1.0 (0 dB untouched), wet = sin(mix * pi) (0 -> 1)
+ *   mix in (0.5, 1.0]: dry = cos((mix - 0.5) * pi) (1 -> 0 Kill-Dry), wet = 1.0
+ */
+inline void rack_parallel_mix(float mix, float& dry_g, float& wet_g) noexcept
+{
+  const float m = std::clamp(mix, 0.0f, 1.0f);
+  if (m <= 0.5f)
+  {
+    dry_g = 1.0f;
+    wet_g = std::sin(m * kPi);
+  }
+  else
+  {
+    dry_g = std::cos((m - 0.5f) * kPi);
+    wet_g = 1.0f;
+  }
 }
 
 /**

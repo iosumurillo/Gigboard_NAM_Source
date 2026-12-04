@@ -305,8 +305,10 @@ struct BbdDelayInstance
         wet[c] = filtered_fb[c] * exp_gain;
       }
 
-      float y_l = in0 + mix_cur * wet[0];
-      float y_r = in1 + mix_cur * wet[1];
+      float dry_g = 1.0f, wet_g = 0.0f;
+      rack_parallel_mix(mix_cur, dry_g, wet_g);
+      float y_l = dry_g * in0 + wet_g * wet[0];
+      float y_r = dry_g * in1 + wet_g * wet[1];
 
       if (!muted_by_bypass && engage_counter < spec.engage_ramp_samples)
       {

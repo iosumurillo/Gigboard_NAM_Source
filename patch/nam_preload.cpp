@@ -277,7 +277,7 @@ __attribute__((constructor)) static void install_nam_hooks()
   install_one_hook(lib, "nam_process_ir", "NAM_HOOK_SLOT_IR_ADDR");
   install_one_hook(lib, "nam_resolve_amp_ui_desc", "NAM_HOOK_SLOT_UI_DESC_ADDR");
   install_one_hook(lib, "nam_resolve_amp_ui_tag", "NAM_HOOK_SLOT_UI_TAG_ADDR");
-  install_one_hook(lib, "nam_process_wake_chorus", "NAM_HOOK_SLOT_WAKE_CHORUS_ADDR");
+  install_one_hook(lib, "g_fx_dispatch_table", "NAM_HOOK_SLOT_WAKE_CHORUS_ADDR");
   install_one_hook(lib, "nam_resolve_fx_ui_desc", "NAM_HOOK_SLOT_WAKE_UI_DESC_ADDR");
   install_one_hook(lib, "nam_process_rockstar_chorus", "NAM_HOOK_SLOT_ROCKSTAR_CHORUS_ADDR");
   install_one_hook(lib, "nam_process_space_tape", "NAM_HOOK_SLOT_SPACETAPE_ADDR");

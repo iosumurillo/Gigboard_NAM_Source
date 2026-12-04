@@ -16,8 +16,13 @@
 | `nam_process_delay_2290` | Additive `2290 Dynamic` (`FX_ID 171`) | Dynamic stereo delay w/ polarity flip & ducking (`dsp_delay_2290.h`) |
 | `nam_process_memory_bbd` | Additive `Memory BBD` (`FX_ID 172`) | Compander + 4th-order Butterworth BBD delay (`dsp_bbd_delay.h`) |
 | `nam_process_hyper_luminal` | Additive `Hyper Luminal` (`FX_ID 173`) | Hybrid BUS / FET / SYM stereo compressor w/ pre-Output Blend (`dsp_hyper_luminal.h`) |
+| `nam_process_studio_reverb_98` | Additive `BigSky MX` (`FX_ID 174`) | Dual Hybrid Reverb with trails (`dsp_reverbs_studio.h`) |
+| `nam_process_studio_reverb_99` | Additive `MercuryX` (`FX_ID 175`) | Dynamic Mercury Reverb with trails (`dsp_reverbs_studio.h`) |
+| `nam_process_studio_reverb_100` | Additive `Golden Verb` (`FX_ID 176`) | Vintage Triple Reverb with trails (`dsp_reverbs_studio.h`) |
+| `nam_process_studio_reverb_101` | Additive `Ventris Dual` (`FX_ID 177`) | Dual Spillover Reverb with trails (`dsp_reverbs_studio.h`) |
+| `nam_process_studio_reverb_102` | Additive `Blackhole` (`FX_ID 178`) | Blackhole Reverb with trails (`dsp_reverbs_studio.h`) |
 | `nam_resolve_amp_ui_desc` / `_tag` | `trampoline_ui.bin` | Custom amp parameter labels/tags (`IDs 53..62`) |
-| `nam_resolve_fx_ui_desc` | `trampoline_wake.bin` | Relabeled parameter descriptors (`relabel_ui_prop`) for all 6 custom FX (`IDs 168..173`) |
+| `nam_resolve_fx_ui_desc` | `trampoline_wake.bin` | Relabeled parameter descriptors (`relabel_ui_prop`) for all 11 custom FX (`IDs 168..178`) |
 
 ### Audio-Thread Invariants
 - Never allocate, lock a contended mutex, or touch disk in `nam_process_*`.
@@ -80,10 +85,32 @@ Applied post-Cab (`nam_process_cab`) and post-IR (`nam_process_ir`) so **every r
 
 ---
 
-## 5. Custom Additive FX DSP Suite (`FX_ID 168..173`)
+## 5. Studio Reverb Suite (`patch/dsp_reverbs_studio.h`)
+
+A dedicated implementation for 5 high-fidelity studio reverbs, utilizing the `ReverbInstanceBase<FxT>` architecture.
+
+### Architecture & Memory Layout
+- **Base Class:** `ReverbInstanceBase<FxT>` manages the core reverb engine state.
+- **Buffer Configuration:** Each instance allocates `kChunk = 1024` frames for dry, wet, and zero-input buffers.
+- **Trails Processing:** When bypassed (`bypass == true`), the engine continues processing internal trails with zero input to prevent abrupt cutoff. When re-enabled, a `64`-frame dry-to-wet fade-in is applied to prevent clicks.
+- **Instance Pool:** Managed via `InstancePool` with `4` slots per reverb type to support parallel chains or dual-stereo buses.
+- **Prewarming:** `prewarm_reverb_pools()` is called at `48 kHz` to ensure immediate readiness upon activation.
+
+### Supported Effects
+1.  **BigSky MX (`FX_ID 174`, `ModFac 98`):** Dual Hybrid Reverb (`DualHybridReverbEffect`). Combines dense early reflections with long, lush tails for a modern, spacious sound.
+2.  **MercuryX (`FX_ID 175`, `ModFac 99`):** Dynamic Mercury Reverb (`MercuryDynamicReverbEffect`). Features dynamic EQ and modulation depth that respond to input transients, offering a natural, evolving character.
+3.  **Golden Verb (`FX_ID 176`, `ModFac 100`):** Vintage Triple Reverb (`VintageTripleReverbEffect`). Emulates classic plate and spring characteristics with a warm, metallic sheen and rich harmonic content.
+4.  **Ventris Dual (`FX_ID 177`, `ModFac 101`):** Dual Spillover Reverb (`DualSpilloverReverbEffect`). Provides a wide, stereo image with distinct left/right decay profiles and smooth spatial blending.
+5.  **Blackhole (`FX_ID 178`, `ModFac 102`):** Blackhole Reverb (`BlackholeReverbEffect`). A dark, cavernous reverb with deep low-end resonance and long, decaying tails suitable for atmospheric textures.
+
+---
+
+## 6. Custom Additive FX DSP Suite (`FX_ID 168..173`)
 
 ### Common FX Engine ABI & Stereo Safety
-- **Bypass Polarity (`+0x26b`):** `0 = ACTIVE (ON)`, `non-zero = BYPASSED (OFF)` across Chorus, Tape Echo, Dyn Delay, BBD Delay, and DynIII Comp engines. Alt/trails bus routing uses `+0x2bf` + `(*flags & 0x04000000)`.
+- **Bypass Polarity (`+0x26b`):** `0 = ACTIVE (ON)`, `non-zero = BYPASSED (OFF)` across Chorus, Tape Echo, Dyn Delay, BBD Delay, DynIII Comp, and Studio Reverb engines.
+- **Trails Polarity (`+0x2be`):** `0 = ACTIVE (ON)`, `non-zero = BYPASSED (OFF)`. Controls whether internal trails continue processing when the effect is bypassed.
+- **Alt Stereo Bus Routing:** Enabled only if `(*flags & 0x04000000)` is true AND `*(this_ + 0x2bf) != 0` AND `output[2]` and `output[3]` are valid.
 - **Stereo Channel Advertisement (`*flags`):** Whenever true stereo output is generated (`out_r != nullptr`), set `*flags = (*flags & ~0x00ff0000u) | 0x00020000u` so downstream HeadRush graph nodes preserve both channels even from mono inputs.
 
 ### Pedal DSP Topologies
@@ -110,7 +137,7 @@ Applied post-Cab (`nam_process_cab`) and post-IR (`nam_process_ir`) so **every r
 
 ---
 
-## 6. Live USB Configuration (`dsp_enhance.cfg`)
+## 7. Live USB Configuration (`dsp_enhance.cfg`)
 
 All DSP enhancement parameters hot-reload safely from `/media/az01-internal/Evil/dsp_enhance.cfg` (visible as `dsp_enhance.cfg` on the Gigboard USB drive) without reflashing:
 - Parsed via `dsp_enhance_config.h` (`key = value` parser) on a background poll / reload hook and published via a lock-free atomic snapshot.
@@ -121,3 +148,5 @@ All DSP enhancement parameters hot-reload safely from `/media/az01-internal/Evil
   - `analog_bloom_mode = off | subtle | studio | lush`
   - `analog_harmonics`, `analog_sustain`, `analog_console` (`0.0..1.0`)
   - `poweramp_enable`, `cab_enable`, `ir_enable`, `cab_er_mix`, `ir_er_mix`, `cab_breakup`, etc.
+  - `reverb_prewarm` (enable `prewarm_reverb_pools()` at startup)
+  - `reverb_trails` (enable trails processing when bypassed)

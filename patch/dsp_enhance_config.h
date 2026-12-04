@@ -47,8 +47,8 @@ struct DspEnhanceConfig
   bool reactive_on_custom = true;
   bool reactive_on_nam = true;
   bool reactive_on_nam_pedal = false;
-  float reactive_mix_stock = 0.45f;          // 0.0..1.0 (moderate default on stock amps)
-  float reactive_mix_custom = 0.70f;         // 0.0..1.0 (customs lack cab load natively)
+  float reactive_mix_stock = 0.75f;          // 0.0..1.0 (full musical v2.8 coupled feel on all stock amps)
+  float reactive_mix_custom = 0.85f;         // 0.0..1.0 (customs lack cab load natively)
   float reactive_mix_nam = 1.00f;            // 0.0..1.0 scaling applied on calibrated NAM mix
   float reactive_sweetener_mix = 0.00f;      // 0.0..0.30 Case 3 sweetener mix when NAM already has reactive load
   float reactive_cab_freq_hz = 0.0f;         // 0.0 = auto/preset/NAM, or 65.0..140.0 Hz manual override
@@ -56,9 +56,14 @@ struct DspEnhanceConfig
   float reactive_inductance = 0.50f;         // 0.0..1.0
   float reactive_damping = -1.0f;            // -1.0 = auto, or 0.0..1.0 manual override
   float reactive_thump_dyn = -1.0f;          // -1.0 = auto, or 0.0..1.0 manual override
-  float reactive_transformer_sat = 0.35f;    // 0.0..1.0 1/f-weighted OT core soft saturation
+  float reactive_transformer_sat = 0.42f;    // 0.0..1.0 1/f-weighted OT core hysteresis & soft saturation
   float reactive_nfb_presence_scale = 0.35f; // 0.0..1.0 amp UI Presence coupling into NFB loop
   float reactive_nfb_depth_scale = 0.35f;    // 0.0..1.0 amp UI Depth/Resonance coupling into NFB loop
+  float reactive_f0_shift = 0.18f;           // 0.0..0.30 dynamic Kms(x) f0 upward shift on heavy excursion
+  float reactive_bemf_coupling = 0.16f;      // 0.0..0.22 bidirectional Back-EMF -> NFB pushback
+  float reactive_ot_hysteresis = 0.14f;      // 0.0..0.25 OT core B-H magnetic lag hysteresis
+  float reactive_sag_damping = 0.22f;        // 0.0..0.40 coupled sag -> dynamic Rout damping relaxation
+  float reactive_cone_bl = 0.18f;            // 0.0..0.35 asymmetric BL(x) elastic cone compression
 
   // Stock Amp -> Tube Power Amp + Reactive Speaker Impedance + NFB
   bool poweramp_enable = true;
@@ -70,8 +75,8 @@ struct DspEnhanceConfig
 
   // Cab enhancement (breakup + short stereo early reflections + phase + delay)
   bool cab_enable = true;
-  float cab_breakup = 0.22f;   // 0.0..1.0 subtle speaker cone/coil dynamics
-  float cab_er_mix = 0.06f;    // 0.0..0.50 short stereo room early reflections mix
+  float cab_breakup = 0.26f;   // 0.0..1.0 subtle speaker cone/coil dynamics
+  float cab_er_mix = 0.08f;    // 0.0..0.50 short stereo room early reflections mix
   float cab_er_size = 1.00f;   // 0.5..1.5 spatial scaling of early reflections
   bool cab_polarity_180 = false;
   float cab_phase_deg = 0.0f;  // 0.0..180.0 continuous all-pass phase shift at pivot
@@ -90,9 +95,9 @@ struct DspEnhanceConfig
 
   // Global Analog Bloom (2x-oversampled Harmonic Bloom + Parallel Upward Sustain + Console/Tape)
   int32_t analog_bloom_mode = BLOOM_STUDIO; // off | subtle | studio | lush
-  float analog_harmonics = 0.48f;           // 0.0..1.0 band-limited 2f0/3f0 harmonic bloom
-  float analog_sustain = 0.40f;             // 0.0..1.0 parallel upward micro-sustain on decaying tails
-  float analog_console = 0.42f;             // 0.0..1.0 2x-oversampled console/tape output transformer
+  float analog_harmonics = 0.52f;           // 0.0..1.0 band-limited 2f0/3f0 harmonic bloom
+  float analog_sustain = 0.44f;             // 0.0..1.0 parallel upward micro-sustain on decaying tails
+  float analog_console = 0.46f;             // 0.0..1.0 2x-oversampled console/tape output transformer
 };
 
 namespace detail
@@ -268,16 +273,16 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
   else if (eq_icase(val, vlen, "studio"))
   {
     cfg.reactive_load_mode = RL_HYBRID;
-    cfg.reactive_mix_stock = 0.45f;
-    cfg.reactive_mix_custom = 0.70f;
+    cfg.reactive_mix_stock = 0.75f;
+    cfg.reactive_mix_custom = 0.85f;
     cfg.reactive_mix_nam = 1.00f;
-    cfg.reactive_transformer_sat = 0.35f;
+    cfg.reactive_transformer_sat = 0.42f;
     cfg.poweramp_enable = true;
     cfg.poweramp_intensity = 0.72f;
     cfg.poweramp_sag = 0.60f;
     cfg.poweramp_nfb_depth = 0.75f;
-    cfg.cab_breakup = 0.22f;
-    cfg.cab_er_mix = 0.06f;
+    cfg.cab_breakup = 0.26f;
+    cfg.cab_er_mix = 0.08f;
     cfg.ir_breakup = 0.12f;
     cfg.ir_er_mix = 0.04f;
     apply_analog_bloom_preset(cfg, BLOOM_STUDIO);
@@ -400,6 +405,11 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
       {"reactive_transformer_sat", &DspEnhanceConfig::reactive_transformer_sat, 0.0f, 1.0f},
       {"reactive_nfb_presence_scale", &DspEnhanceConfig::reactive_nfb_presence_scale, 0.0f, 1.0f},
       {"reactive_nfb_depth_scale", &DspEnhanceConfig::reactive_nfb_depth_scale, 0.0f, 1.0f},
+      {"reactive_f0_shift", &DspEnhanceConfig::reactive_f0_shift, 0.0f, 0.30f},
+      {"reactive_bemf_coupling", &DspEnhanceConfig::reactive_bemf_coupling, 0.0f, 0.22f},
+      {"reactive_ot_hysteresis", &DspEnhanceConfig::reactive_ot_hysteresis, 0.0f, 0.25f},
+      {"reactive_sag_damping", &DspEnhanceConfig::reactive_sag_damping, 0.0f, 0.40f},
+      {"reactive_cone_bl", &DspEnhanceConfig::reactive_cone_bl, 0.0f, 0.35f},
       {"poweramp_intensity", &DspEnhanceConfig::poweramp_intensity, 0.0f, 1.5f},
       {"poweramp_sag", &DspEnhanceConfig::poweramp_sag, 0.0f, 1.5f},
       {"poweramp_nfb_depth", &DspEnhanceConfig::poweramp_nfb_depth, 0.0f, 1.5f},

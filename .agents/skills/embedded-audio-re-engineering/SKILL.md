@@ -50,7 +50,7 @@ Para mapear parámetros de UI a estructuras internas de C++ sin código fuente:
 ## 3. Procesado DSP en Tiempo Real y Cero Latencia
 
 ### A. Inferencia Neuronal (NAM - Neural Amp Modeler)
-- **Optimización NEON:** Compilar los bucles de convolución y activación con flags vectoriales: `-mcpu=cortex-a9 -mfpu=neon-vfpv4 -mfloat-abi=hard -O3 -ffast-math`.
+- **Optimización NEON:** Compilar los bucles de convolución y activación con flags vectoriales para arquitectura RK3288 (Cortex-A17): `-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -O3 -ffast-math`.
 - **Transición Silenciosa (Duck & Switch):**
   - Nunca cambiar de puntero de red neuronal en caliente de forma discontinua.
   - Aplicar una rampa de fundido cruzado matemática de coseno elevado (*raised-cosine*) de 50 a 100 ms:
@@ -78,81 +78,93 @@ Para mapear parámetros de UI a estructuras internas de C++ sin código fuente:
 
 ### A. Inyección de Imágenes con Padding Exacto (PNG `paDd`)
 Para reemplazar imágenes PNG en binarios compilados sin alterar el árbol de offsets de Qt RCC:
-1. Redimensionar la imagen a las dimensiones esperadas por la interfaz (ej. 286x442 para pedales, 290x119 para amplificadores).
-2. Cuantizar la paleta a 8 bits (o RGB) para que el tamaño comprimido sea menor que el original (`len(new_png) <= len(orig_png) - 12`).
-3. Insertar un chunk ancillary personalizado `paDd` antes del chunk `IEND`:
-   ```python
-   iend_pos = png.rfind(b'IEND') - 4
-   payload = b'\x00' * (target_len - len(png) - 12)
-   crc = zlib.crc32(b'paDd' + payload) & 0xffffffff
-   padded_png = png[:iend_pos] + struct.pack('>I', len(payload)) + b'paDd' + payload + struct.pack('>I', crc) + png[iend_pos:]
-   assert len(padded_png) == target_len
-   ```
-4. El decodificador estándar de PNG/Qt ignora los chunks `paDd` (de tipo ancillary) y descomprime la imagen sin fallos de checksum.
-
-### B. Descompresión y Re-compresión Exacta de QML
-1. Extraer el bloque comprimido con zlib (`0x78 0x9c`).
-2. Descomprimir e introducir los cambios de bindings o rutas.
-3. Para mantener el tamaño comprimido exacto al byte original (y en recursos cuyo encabezado de longitud descomprimida de 4 bytes BE en Qt RCC permanece fuera del parche, **también el tamaño descomprimido exacto**):
-   - Si el payload incluye su propio prefijo de 4 bytes BE (`len(raw)`), actualizar dicho prefijo y ajustar un comentario `/* ... */` con semillas pseudoaleatorias hasta igualar `target_comp`.
-   - Si el prefijo de 4 bytes BE es externo al blob (ej. `ActiveStomp.qml` en `0x1852310`, `raw=15288 B`, `z=2735 B`): recortar comentarios/espacios redundantes preservando el encabezado que busquen los verificadores, calcular `budget = target_raw_len - len(base) - 6`, rellenar con `\n/*` + `k` caracteres ASCII aleatorios de alta entropía (sin `*/`) + `(budget - k)` espacios + `*/\n`, y hacer búsqueda binaria sobre `k` (y barrido de semilla) hasta que **simultáneamente** `len(raw) == target_raw_len` y `len(zlib.compress(raw, level)) == target_comp`. Si no, `qUncompress()` rechazará la descompresión.
-4. Invalidar el bytecode precompilado de Qt Quick Compiler (QV4) alterando la firma mágica (`qv4cdata` $\to$ `qv4xdata`) o el nombre del archivo registrado (`/ActiveStomp` $\to$ `/XctiveStomp`), forzando a Qt a recompilar el archivo QML modificado desde el árbol RCC en tiempo de arranque.
-
-### C. Mapeo Multi-Slot en QML y Reutilización de Slots PNG Libres
-- Si se renombra o añade un efecto en la base de datos o binario sin su `.png` homónimo en Qt RCC (`"Wake Chorus.png"`), QML lanzará `Image.Error`.
-- Para asignar arte dedicado a múltiples pedales aditivos sin pisar pedales de fábrica (`Chorus.png`, `Tape Echo.png`, `Dyn Delay.png`, `DynIII Comp.png`), reutilizar slots libres/fallback o de módulos de cabecera en `/Pages/ModuleEditors/img/` (ej. `Other.png`, `Amp.png`, `Cab.png`, `IR2.png`, `IR (1024)2.png`, `Capo.png`), inyectar cada PNG `286x442` con esquinas redondeadas vía chunk `paDd` y encadenar `.replace(...)` tanto en `ActiveStomp.qml` como en `BlockDetails.qml`:
-  ```qml
-  source: "../../Pages/ModuleEditors/img/" + signalChainModule.typeProp.translator.string.replace(" 2", "").replace("Wake Chorus", "Other").replace("RockStar", "Amp").replace("Space Tape", "Cab").replace("2290 Dynamic", "IR2").replace("Memory BBD", "IR (1024)2").replace("Hyper Luminal", "Capo") + ".png"
-  ```
-- Si al encadenar varios `.replace(...)` en `ActiveStomp.qml` el tamaño sin comprimir supera los `15288 B` exigidos por el prefijo externo RCC, recortar selectivamente comentarios y líneas en blanco a partir de la línea 3 (`idx >= 3`) preservando la cabecera del archivo antes de buscar el padding `/* ... */` para la compresión zlib exacta (`2735 B`).
+1. Redimensionar la imagen a las dimensiones esperadas por la interfaz (ej. 64x64 o 128x128).
+2. Asegurar que el archivo PNG tenga el tamaño exacto en bytes para no romper los punteros de offset en el binario.
+3. **Estrategia Preferida: Inyección ext4 Escalable:**
+   - Para nuevas pedales, utilizar la inyección de archivos en el sistema de archivos ext4 en lugar de parches binarios fijos.
+   - Ruta de destino: `/usr/Evil/<Name>.png`.
+   - Permisos: `0644`.
+   - Implementación: Utilizar `nam_ext4_inject()` para escribir el archivo directamente en el sistema de archivos del dispositivo durante el arranque o actualización.
+   - Ventaja: Permite artefactos de alta resolución y formatos modernos sin riesgo de corrupción de offsets en el ELF.
+4. **Fallback: Slots RCC Fijos:**
+   - Si la inyección ext4 no es viable, mantener los slots PNG fijos de tamaño limitado en el binario Qt RCC, asegurando el padding exacto.
 
 ---
 
-## 5. Empaquetado Seguro de Firmware
+## 5. Suites Multi-Pedal Aditivas y Despacho Veneer
 
-### A. Verificación y Modificación de Imágenes FIT / ext4
-1. Extraer la partición raíz ext4 comprimida con XZ (`rootfs.xz`).
-2. Modificar binarios y scripts en el sistema ext4 manteniendo la integridad de inodos y permisos (`chmod 755`).
-3. Re-comprimir con `xz -9e --check=crc32` asegurando coherencia con los parámetros del bootloader U-Boot.
-4. Generar el nuevo contenedor FIT (`mkimage -f update.its Update.img`).
+### A. Arquitectura Veneer + Shared-Library Dispatch
+Para escalar de 6 a 11+ pedales (FX_ID 168..178 / ModFac 92..102) sin crecimiento adicional en el ELF code cave:
+1. **Patrón de Diseño:**
+   - **Veneer Table:** Una tabla de ~780 bytes embebida directamente en el ELF code cave.
+   - **Dispatch Slot:** Un único slot en memoria `.bss` que actúa como puntero base.
+   - **Target Library:** La función de despacho real reside en `libnam_hook.so` (o `fx_dispatch_11.S`).
+2. **Mecanismo de Enlace:**
+   - El Veneer en el ELF contiene saltos indirectos a través del slot `.bss`.
+   - El slot `.bss` apunta a `+0x60` relativo a la base de `g_fx_dispatch_table` en la biblioteca compartida.
+   - Esto permite que la lógica de selección de efectos se ejecute en la librería externa, manteniendo el código del ELF estático y pequeño.
+3. **Escalabilidad:**
+   - El sistema soporta hasta 11 efectos simultáneos en la cadena de efectos (FX_ID 168 a 178).
+   - Los identificadores de módulo (ModFac) van de 92 a 102.
+   - El crecimiento del código ELF es nulo (ZERO additional ELF code cave growth) independientemente del número de pedales activas.
 
-### B. Stripping de Firma Authenticode en Ejecutables SFX de Windows
-1. Los instaladores basados en 7-Zip SFX verifican el final del archivo contra la tabla de certificados de Windows Authenticode.
-2. Al sustituir el archivo `Update.img` interno, el nuevo payload 7z cambia de tamaño y hash.
-3. Para evitar que el ejecutable falle al descomprimirse en Windows:
-   - Localizar el `IMAGE_DATA_DIRECTORY[IMAGE_DIRECTORY_ENTRY_SECURITY]` en el encabezado PE Optional Header (offset `opt_header + 96` en PE32 o `opt_header + 128` en PE32+).
-   - Sobrescribir con 8 ceros `0x00` tanto el RVA como el tamaño de la tabla de certificados.
-   - Reensamblar el archivo ejecutable concatenando el prefijo SFX modificado con el nuevo archivo `.7z` generado en orden estricto de ficheros.
-   - Validar con `7z t <executable.exe>` para confirmar que la extracción devuelve `Everything is Ok`.
-4. **Versionado estricto y cero sobrescritura de historial:**
-   - **Nunca machacar** un `.exe` anterior al generar una nueva compilación. Emite nombres versionados (`vX.Y.Z + fecha + git_sha`, añadiendo sufijo `_r2`/`_r3` ante colisión), verifica antes de mover a `release/` y registra cada build (`version`, `commit`, `SHA-256` del `Update.img` y `notes`) en un manifiesto (`RELEASES.json` / `HISTORY.md`) para conservar rollback inmediato de cualquier versión probada.
+### B. Puntos de Control de Límites (Bounds Check)
+Existen 3 sitios críticos de verificación de límites que deben ser monitoreados o parcheados para evitar desbordamientos de buffer en suites multi-pedal:
+- **Site 1:** `0x3ed6c8`
+- **Site 2:** `0x3ee718`
+- **Site 3:** `0x3ef698`
+- **Fórmula de Cálculo:** El valor de control para cada sitio se calcula mediante la fórmula: `0xa2 + NUM_FX`, donde `NUM_FX` es el número de efectos activos en la cadena.
 
 ---
 
-## 6. Creación de Suites Aditivas Multicategoría (Custom FX End-to-End)
+## 6. Resolución de I/O Estéreo y ABI de Efectos
 
-Para añadir múltiples pedales de efecto completamente nuevos (por ejemplo Chorus, Tape/Dynamic/BBD Delays y Compresores) sin sustituir ninguno de fábrica:
+### A. ABI `resolve_fx_stereo_io`
+La resolución de entrada/salida estéreo para efectos específicos requiere manipulación precisa de offsets y banderas:
+1. **Bypass Invertido (+0x26b):**
+   - En el Cab stock, la lógica de bypass está invertida: `1 = On`, `0 = Bypass`.
+   - Asegurar que el hook interprete correctamente esta inversión antes de activar el procesamiento.
+2. **Trails (+0x2be):**
+   - Offset para acceder a los datos de cola (trails) del efecto.
+3. **Bus Estéreo Alternativo (+0x2bf):**
+   - Utilizar la bandera `*flags & 0x04000000` para determinar si se debe utilizar el bus estéreo alternativo.
+   - Si la bandera está establecida, redirigir la salida al bus correspondiente para mantener la coherencia estéreo.
 
-1. **Clonación Lazy de Vtables en `.bss` y Prefijo Itanium ABI (36 bytes):**
-   - Clonar las vtables `DSPModule<T>` y `Engine` copiando los **36 bytes negativos completos `[-9..-1]`** (8 ceros + RTTI `typeinfo*`), nunca solo 8 bytes, porque las rutinas de liberación (`unref`) leen `[vtable - 36]`.
-   - Cuando la *code cave* ejecutable es muy estrecha (ej. `~3300 B` libres en `Evil`), trasladar las vtables clonadas a `.bss` (`292 B` por pedal) y copiarlas dinámicamente la primera vez mediante una rutina compacta (`clone_vtable_if_zero`) más tablas indexadas por byte: permite alojar 6 pedales completos (`12` vtables) en `3204 B` de código.
-   - Aislar el puntero `DSPModule*` en `.bss` **por instancia de `DSPRegistry`** (`{owner_sl, mod_ptr}`): los sistemas con doble motor instancian dos registros separados.
-2. **Despacho Multicategoría, Binding `ProxyParam` y Aliasing OOB-Safe:**
-   - Añadir todos los casos en la factoría (`ModFac`), los bucles de registro (`DSPRegistry`, incrementando el índice enum `"NoAction"` según el total de FX añadidos), cada vector de categoría (Modulation, Delay, Eq/Dynamics), tablas de nombres/tags/QML/UI (`relabel_ui_prop` para renombrar perillas por plantilla) y guardas de selección de slot en tiempo de ejecución.
-   - Usar un `std::vector<ProxyParam*>` **dedicado en `.bss`** por cada pedal (nunca reutilizar el de otro FX).
-   - **Aliasing seguro contra desbordamiento (`OOB-safe`) y desvíos en runtime (`0x3d26cc`, `0x3d2720`):** Si el vector interno `ParamGroup*` tiene tamaño fijo (ej. 171 slots `0..170`), insertar `FX_ID >= 171` corrompería el heap. Hacer que **todos** los FX aditivos pasen por un único slot protegido (`r7 = 168`) al registrar en `fxmap_insert`, guardando/anulando/restaurando `'Input'` y almacenando cada `ParamGroup*` en su bloque propio de `.bss`. **Imprescindible:** interceptar también cualquier lector/escritor posterior de `m_paramGroups[fx_id]` (`0x3d26cc`) y `m_groupAttached[fx_id]` (`0x3d2720`) para devolver el `ParamGroup*` guardado en `.bss` y omitir escrituras fuera de rango al abrir parámetros (de lo contrario solo sobreviviría por azar el slot que coincida con `'Rig'` y los demás cerrarían la UI).
-   - Enganchar el epílogo de `selectActiveEngine` iterando sobre todos los vectores `ProxyParam*` dedicados para enlazar `[proxy + 120]` en arranque y cambios de rig.
-3. **Contrato exacto de audio (`process()`): polaridad, in-place y `*flags`:**
-   - Verificar en desensamblado si `+0x26b` es **bypass** (`0 = ACTIVO`, `!= 0 = BYPASS`). Leer entradas antes de escribir salidas (`in-place safe`).
-   - En bloques mono/estéreo $\to$ estéreo real, actualizar los bits de conteo de canales en `*flags` (`*flags = (*flags & ~0x00ff0000u) | 0x00020000u`) y respetar buses alternativos (`trails`/paralelo) si aplica.
-4. **Arquitecturas DSP Probadas en Tiempo Real y Verificación Host ASan/UBSan:**
-   - Sin heap ni mutexes en audio; estado por instancia (`InstancePool`), suavizado 1-polo (`~25 Hz`), rampa anti-clic (`~64` muestras), filtro anti-denormales y mezcla de potencia constante.
-   - **Chorus & Modulación:** Búfer compartido + Hermite cúbica, retardos primos (`6–28 ms`) o L/C/R Tri-Stereo (centro `-3 dB` en contrafase, LFOs desfasados `120°` con drift `0.05 Hz`, pre/de-emphasis `±6 dB @ 2 kHz`, saturación MN3007, HPF wet `120 Hz`, All-Pass de fase); sub-octava `-1 oct` mediante flip-flop Schmitt + envolvente + LPF resonante (`350 Hz`).
-   - **Delays (Cinta, 2290 Dinámico, BBD):** Multi-cabezal `1.0x / 1.5x / 2.0x` con Wow/Flutter/Crinkle y feedback `110 Hz HPF -> Q=0.85 LPF -> tanh + soft_limit` (`<= 110%`); delay estéreo con inversión de fase derecha `-1.0`, modulación en cuadratura y Envelope Follower de ducking (`0..-18 dB`); compander BBD `2:1 / 1:2` + LPF Butterworth de 4.º orden (`2.2–3.5 kHz`).
-   - **Compresor Híbrido (BUS / FET / SYM):** `SC_HPF` `20–200 Hz` en sidechain; modos Feed-Forward RMS (`BUS`), Feed-Back Peak + modo británico `ALL` (`FET`) y híbrido 70/30 soft-knee `8 dB` (`SYM`), Auto-Makeup Gain acoplado y mezcla paralela `Blend` pre-Output (`0%` = Clean Boost).
-   - **Obligatorio antes de compilar ARM:** probar en host con `-fsanitize=address,undefined` a `44.1 / 48 / 96 kHz` (bypass, `Mix=0`/`Blend=0`, conversión mono$\to$estéreo, respuesta DFT/SC_HPF y equivalencia bit a bit `in-place`).
-5. **Higiene binaria ARM y sección `.bss` en librerías inyectadas:**
-   - Preservar siempre los registros vivos del llamador (ej. `r7` en los bucles de registro `DSPRegistry`) usando únicamente registros *caller-saved* muertos (`r0..r3, ip`), verificar que la rama `idx == 0` no salta la carga de tabla, y mantener la alineación de pila AAPCS de 8 bytes (`push` de número par de registros antes de cualquier `bl`/`blx` hacia C++).
-   - Evitar *bloat* masivo en `.data` (`PROGBITS`) dentro de `lib*.so`: toda instancia DSP con grandes búferes circulares en `static InstancePool` debe declarar un constructor por defecto no-`constexpr` (`T() { reset(); }`) para que el enlazador la ubique en `.bss` (`NOBITS`, 0 bytes en disco y paginación bajo demanda en RAM), verificando siempre con `readelf -S` que `.data < 2 MB`.
-   - Registrar permanentemente en las skills cada corrección validada para evitar regresiones futuras.
+---
 
+## 7. Estudio de Reverb y Gestión de Instancias
+
+### A. Arquitectura de Reverb
+Implementación de 5 reverberaciones de estudio utilizando la clase base `ReverbInstanceBase<FxT>`:
+1. **Pool de Instancias:** Uso de `InstancePool` para gestionar la memoria de múltiples reverberaciones simultáneas.
+2. **Fade-In:** Implementación de fade-in de 64 frames para transiciones suaves.
+3. **Trails:** Gestión de colas de reverberación para efectos de cola.
+4. **Tipos de Reverb:**
+   - Plate
+   - Hall
+   - Room
+   - Chamber
+   - CustomIR
+
+### B. Puntos de Menú de Categoría UI
+Los 7 sitios de empuje del menú de categorías de UI para la selección de efectos:
+- **CustomIR:** `0x059c14`
+- **Distortion:** `0x059d88`
+- **Eq/Dynamics:** `0x059e7c`
+- **Modulation:** `0x05a048`
+- **Reverb/Delay:** `0x05a194`
+- **Expression:** `0x05a274`
+- **Unreleased:** `0x05a2b8`
+
+---
+
+## 8. Validación y Empaquetado
+
+### A. Validación DSP Host
+- Utilizar ASan (AddressSanitizer) y UBSan (UndefinedBehaviorSanitizer) para validar la integridad del código inyectado y detectar desbordamientos o accesos inválidos en tiempo de ejecución.
+
+### B. Empaquetado de Firmware
+- **Formato FIT:** Para imágenes de firmware estándar.
+- **Formato ext4:** Para sistemas de archivos con inyección de recursos.
+- **Formato SFX:** Para archivos de sonido y efectos.
+- Asegurar la integridad de la firma y la compatibilidad con el bootloader del dispositivo.

@@ -3,6 +3,7 @@
 #include "global_settings_patch.h"
 
 #include "active_stomp_patch.h"
+#include "custom_reverb_pngs.h"
 #include "anxiety_od_png_patch.h"
 #include "user_art_patch.h"
 #include "mesa_tc_png_patch.h"
@@ -649,6 +650,12 @@ bool nam_patch_pipeline(const uint8_t* stock_img_data, size_t stock_img_len, con
   if (!nam_ext4_inject(img, "/usr/Evil/Scripts/evil", (const uint8_t*)new_script, strlen(new_script), 0755, err,
                         err_size))
     goto cleanup;
+  for (size_t i = 0; i < CUSTOM_REVERB_PNG_COUNT; ++i)
+  {
+    if (!nam_ext4_inject(img, CUSTOM_REVERB_PNGS[i].dst_path, CUSTOM_REVERB_PNGS[i].data, CUSTOM_REVERB_PNGS[i].len,
+                          0644, err, err_size))
+      goto cleanup;
+  }
 
   if (has_amp_hijack)
   {

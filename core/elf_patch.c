@@ -429,15 +429,17 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
     return false;
   }
   uint32_t str_rel = rd32(stub_bin, 0x7cu);
+  bool is_veneer_mode = (str_rel == 0u);
   uint32_t rs_str_rel = rd32(stub_bin, 0xa8u);
   uint32_t st_str_rel = rd32(stub_bin, 0xecu);
   uint32_t d2_str_rel = rd32(stub_bin, 0x108u);
   uint32_t mb_str_rel = rd32(stub_bin, 0x124u);
   uint32_t hl_str_rel = rd32(stub_bin, 0x140u);
-  if (str_rel < 0x144u || str_rel >= (uint32_t)stub_len || rs_str_rel < 0x144u || rs_str_rel >= (uint32_t)stub_len ||
-      st_str_rel < 0x144u || st_str_rel >= (uint32_t)stub_len || d2_str_rel < 0x144u ||
-      d2_str_rel >= (uint32_t)stub_len || mb_str_rel < 0x144u || mb_str_rel >= (uint32_t)stub_len ||
-      hl_str_rel < 0x144u || hl_str_rel >= (uint32_t)stub_len)
+  if (!is_veneer_mode &&
+      (str_rel < 0x144u || str_rel >= (uint32_t)stub_len || rs_str_rel < 0x144u || rs_str_rel >= (uint32_t)stub_len ||
+       st_str_rel < 0x144u || st_str_rel >= (uint32_t)stub_len || d2_str_rel < 0x144u ||
+       d2_str_rel >= (uint32_t)stub_len || mb_str_rel < 0x144u || mb_str_rel >= (uint32_t)stub_len ||
+       hl_str_rel < 0x144u || hl_str_rel >= (uint32_t)stub_len))
   {
     set_err(err, err_size, "REFUSING: custom FX stub string offset out of bounds (len=%zu)", stub_len);
     return false;
@@ -534,9 +536,9 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
       {0x3d2720u, 0x148u, 3u, true, {0xe0845005u, 0xe3a03001u, 0xe5c53994u, 0u}},
   };
   static const WakeWordPatchSpec kBoundsPatches[] = {
-      {0x3ed6c8u, 0xe35200a2u, 0xe35200a8u},
-      {0x3ee718u, 0xe35300a2u, 0xe35300a8u},
-      {0x3ef698u, 0xe35300a2u, 0xe35300a8u},
+      {0x3ed6c8u, 0xe35200a2u, 0xe35200adu},
+      {0x3ee718u, 0xe35300a2u, 0xe35300adu},
+      {0x3ef698u, 0xe35300a2u, 0xe35300adu},
   };
 
   for (size_t i = 0; i < sizeof(kDetours) / sizeof(kDetours[0]); ++i)
@@ -637,39 +639,47 @@ bool nam_elf_patch_wake_chorus(uint8_t* data, size_t data_len, const uint8_t* st
   (void)hl_eng_vt_fo;
   memcpy(data + alloc.cave_off, stub_bin, stub_len);
 
-  /* Populate Wake (+0x60..+0x7c), RockStar (+0x90..+0xa8), Space Tape (+0xd4..+0xec),
-   * 2290 Dynamic (+0xf0..+0x108), Memory BBD (+0x10c..+0x124), Hyper Luminal (+0x128..+0x140). */
-  wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x64u, ui_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x68u, dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x6cu, eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x78u, dspmod_ptr_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x7cu, alloc.cave_vaddr + str_rel);
+  if (is_veneer_mode)
+  {
+    /* Compact veneer stub: +0x60 holds .bss pointer to libnam_hook.so's g_fx_dispatch_table. */
+    wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
+  }
+  else
+  {
+    /* Populate Wake (+0x60..+0x7c), RockStar (+0x90..+0xa8), Space Tape (+0xd4..+0xec),
+     * 2290 Dynamic (+0xf0..+0x108), Memory BBD (+0x10c..+0x124), Hyper Luminal (+0x128..+0x140). */
+    wr32(data, (size_t)alloc.cave_off + 0x60u, proc_slot);
+    wr32(data, (size_t)alloc.cave_off + 0x64u, ui_slot);
+    wr32(data, (size_t)alloc.cave_off + 0x68u, dsp_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x6cu, eng_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x78u, dspmod_ptr_slot);
+    wr32(data, (size_t)alloc.cave_off + 0x7cu, alloc.cave_vaddr + str_rel);
 
-  wr32(data, (size_t)alloc.cave_off + 0x90u, rs_proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x94u, rs_dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x98u, rs_eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0xa8u, alloc.cave_vaddr + rs_str_rel);
+    wr32(data, (size_t)alloc.cave_off + 0x90u, rs_proc_slot);
+    wr32(data, (size_t)alloc.cave_off + 0x94u, rs_dsp_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x98u, rs_eng_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0xa8u, alloc.cave_vaddr + rs_str_rel);
 
-  wr32(data, (size_t)alloc.cave_off + 0xd4u, st_proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0xd8u, st_dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0xdcu, st_eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0xecu, alloc.cave_vaddr + st_str_rel);
+    wr32(data, (size_t)alloc.cave_off + 0xd4u, st_proc_slot);
+    wr32(data, (size_t)alloc.cave_off + 0xd8u, st_dsp_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0xdcu, st_eng_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0xecu, alloc.cave_vaddr + st_str_rel);
 
-  wr32(data, (size_t)alloc.cave_off + 0xf0u, d2_proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0xf4u, d2_dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0xf8u, d2_eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x108u, alloc.cave_vaddr + d2_str_rel);
+    wr32(data, (size_t)alloc.cave_off + 0xf0u, d2_proc_slot);
+    wr32(data, (size_t)alloc.cave_off + 0xf4u, d2_dsp_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0xf8u, d2_eng_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x108u, alloc.cave_vaddr + d2_str_rel);
 
-  wr32(data, (size_t)alloc.cave_off + 0x10cu, mb_proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x110u, mb_dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x114u, mb_eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x124u, alloc.cave_vaddr + mb_str_rel);
+    wr32(data, (size_t)alloc.cave_off + 0x10cu, mb_proc_slot);
+    wr32(data, (size_t)alloc.cave_off + 0x110u, mb_dsp_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x114u, mb_eng_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x124u, alloc.cave_vaddr + mb_str_rel);
 
-  wr32(data, (size_t)alloc.cave_off + 0x128u, hl_proc_slot);
-  wr32(data, (size_t)alloc.cave_off + 0x12cu, hl_dsp_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x130u, hl_eng_vt_ptr_va);
-  wr32(data, (size_t)alloc.cave_off + 0x140u, alloc.cave_vaddr + hl_str_rel);
+    wr32(data, (size_t)alloc.cave_off + 0x128u, hl_proc_slot);
+    wr32(data, (size_t)alloc.cave_off + 0x12cu, hl_dsp_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x130u, hl_eng_vt_ptr_va);
+    wr32(data, (size_t)alloc.cave_off + 0x140u, alloc.cave_vaddr + hl_str_rel);
+  }
 
   static const uint32_t kBxIp = 0xe12fff1cu;
   static const uint32_t kBlxIp = 0xe12fff3cu;

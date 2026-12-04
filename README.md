@@ -3,9 +3,13 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform: HeadRush](https://img.shields.io/badge/Platform-Gigboard%20%7C%20MX5%20%7C%20Pedalboard-orange.svg)](#)
 [![NAM Core](https://img.shields.io/badge/Engine-Neural%20Amp%20Modeler-green.svg)](https://github.com/sdatkinson/NeuralAmpModelerCore)
-[![Release: v2.7 Extended](https://img.shields.io/badge/Release-v2.7%20Extended-success.svg)](https://github.com/iosumurillo/GIGBOARD_NAM_AMP_PNG/releases/tag/v2.7-nam-extended)
+[![Release: v2.8 Real Amp Feel](https://img.shields.io/badge/Release-v2.8%20Real%20Amp%20Feel%20%2B%2011%20FX-success.svg)](https://github.com/iosumurillo/Gigboard_NAM_Source)
 
-Modificación avanzada de firmware para **HeadRush Gigboard** (con compatibilidad para MX5 y Pedalboard) con **Firmware 2.7**, que integra de forma nativa la inferencia de redes neuronales [Neural Amp Modeler (NAM)](https://github.com/sdatkinson/NeuralAmpModelerCore) directamente en el motor de audio en tiempo real (`/usr/Evil/Evil`).
+Modificación avanzada de firmware para **HeadRush Gigboard** (con compatibilidad para MX5 y Pedalboard) sobre **Firmware 2.7**, que integra de forma nativa:
+- **Neural Amp Modeler (NAM A2 NEON)** directamente en el motor de audio en tiempo real (`/usr/Evil/Evil`).
+- **Motor Electro-Mecánico Acoplado "Real Amp Feel v2.8"** (interacción bidireccional Etapa de Potencia ↔ Altavoz en **todos** los amplificadores stock `0–52`, custom `53–62` y NAM + Analog Bloom 2x oversampled).
+- **11 Pedales FX Aditivos Custom (`FX_ID 168–178`)** con gráficos propios en pantalla táctil, 5 Reverbs de estudio y arquitectura escalable Veneer + Dispatch en `libnam_hook.so`.
+- **10 Amplificadores Custom Circuit-Modeled (`IDs 53–62`)** sin sustituir ninguno de los 53 amplificadores de fábrica.
 
 ### Descargas Oficiales de Producción (Releases)
 
@@ -43,13 +47,63 @@ Para instalar el mod en tu pedalera sin necesidad de compilar código fuente:
 
 ---
 
+## Motor "Real Amp Feel v2.8" (Interacción Etapa de Potencia ↔ Altavoz)
+
+Independientemente del amplificador que uses (**todos los 53 amplis de fábrica**, los **10 amplis custom** o el **NAM Profiler**), el firmware incorpora un motor físico acoplado (`ReactiveLoadSimulator` + `PowerAmp` + `CabPostStage` + `AnalogBloom`) que modela la **lucha electro-mecánica real** entre una etapa de válvulas y el altavoz:
+
+- **Acoplamiento bidireccional Back-EMF ↔ NFB (`reactive_bemf_coupling`):** la velocidad del cono (`vRes` del TPT ZDF-SVF) realimenta en contrafase el bucle de realimentación negativa (NFB) de la etapa de potencia.
+- **Endurecimiento dinámico de suspensión $K_{ms}(x)$ (`reactive_f0_shift`):** en ataques fuertes y *palm-mutes*, la frecuencia de resonancia $f_0$ del recinto se desplaza dinámicamente hacia arriba (+12–18%) y relaja al florecer la nota (*speaker push & thump*).
+- **Compresión elástica asimétrica $B \cdot l(x)$ (`reactive_cone_bl`) y térmica $R_e(T)$:** compresión orgánica del desplazamiento del cono y calentamiento progresivo de la bobina móvil bajo carga sostenida.
+- **Sag acoplado al factor de amortiguación (`reactive_sag_damping`):** el *droop* de fuente valvular relaja momentáneamente $R_{out}$ en el ataque y vuelve a apretar el grave al recuperarse.
+- **Histéresis magnética del Transformador de Salida (`reactive_ot_hysteresis`):** lag de flujo magnético $B\text{–}H$ en baja frecuencia acoplado al sag con bloqueador DC estricto y calibración `0 dB @ 400 Hz`.
+- **Auto-calibración NAM (`NamLoadCalibrator`):** analiza offline cada captura `.nam` para no duplicar resonancias si la captura ya fue grabada con carga reactiva.
+- **Analog Bloom Global (2x oversampled) y Hot-Reload (`dsp_enhance.cfg`):** armónicos pares/impares, micro-sustain paralelo, saturación de consola/cinta y reflexiones tempranas de sala, todo ajustable en caliente por USB (~1,5 s) sin reflashear.
+
+---
+
+## Suite de 11 Pedales FX Aditivos Custom (`FX_ID 168–178`)
+
+Añadidos de forma **100% aditiva** (sin sobrescribir ningún efecto de fábrica) mediante tabla fija de veneers en `Evil` + despachador en `libnam_hook.so` (`fx_dispatch_11.S`), con gráficos propios en pantalla táctil, soporte estéreo completo, *trails* y presets `.block` incluidos.
+
+### Modulación, Delays y Dinámica (`FX_ID 168–173`)
+
+| Wake Chorus (`168`) | RockStar (`169`) | Space Tape (`170`) | 2290 Dynamic (`171`) | Memory BBD (`172`) | Hyper Luminal (`173`) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/images/fx/wake_chorus.png" alt="Wake Chorus" height="220" /> | <img src="docs/images/fx/rockstar_chorus.png" alt="RockStar Tri-Stereo Chorus" height="220" /> | <img src="docs/images/fx/space_tape.png" alt="Space Tape Echo" height="220" /> | <img src="docs/images/fx/delay_2290.png" alt="2290 Dynamic Delay" height="220" /> | <img src="docs/images/fx/memory_bbd.png" alt="Memory BBD Delay" height="220" /> | <img src="docs/images/fx/hyper_luminal.png" alt="Hyper Luminal Compressor" height="220" /> |
+| **Modulation** | **Modulation** | **Reverb/Delay** | **Reverb/Delay** | **Reverb/Delay** | **Eq/Dynamics** |
+
+### 5 Reverbs de Estudio (`FX_ID 174–178`)
+
+| BigSky MX (`174`) | MercuryX (`175`) | Golden Verb (`176`) | Ventris Dual (`177`) | Blackhole (`178`) |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/images/fx/bigsky_mx.png" alt="BigSky MX" height="220" /> | <img src="docs/images/fx/mercuryx.png" alt="MercuryX" height="220" /> | <img src="docs/images/fx/golden_verb.png" alt="Golden Verb" height="220" /> | <img src="docs/images/fx/ventris_dual.png" alt="Ventris Dual" height="220" /> | <img src="docs/images/fx/blackhole.png" alt="Blackhole" height="220" /> |
+| **Reverb/Delay** | **Reverb/Delay** | **Reverb/Delay** | **Reverb/Delay** | **Reverb/Delay** |
+
+### Características Técnicas de los 11 Nuevos Efectos
+
+| FX_ID | Pedal | Categoría | Arquitectura DSP y Características |
+| :---: | :--- | :--- | :--- |
+| **168** | **Wake Chorus** | Modulation | Chorus estéreo de 8 voces en cuadratura con octavador armónico orgánico, LFO suave sin aliasing y mezcla *wet/dry* calibrada. |
+| **169** | **RockStar** | Modulation | Tri-Stereo Chorus estilo rack de los 80 (3 líneas moduladas L/C/R desfasadas 120°), control de *Dimension* y anchura estéreo real. |
+| **170** | **Space Tape** | Reverb/Delay | Eco de cinta multi-cabezal con saturación magnética, *wow & flutter* orgánico, envejecimiento de cinta (*Tape Age*) y *crinkle*. |
+| **171** | **2290 Dynamic** | Reverb/Delay | Delay digital de estudio con *ducking* dinámico (envoltura sobre feedback y mezcla), ping-pong estéreo, inversión de fase y filtros Lo/Hi-Cut. |
+| **172** | **Memory BBD** | Reverb/Delay | Delay analógico *Bucket-Brigade* con compander (compresión/expansión), reloj cálido oscuro (*Dark Mode*), modulación LFO y saturación de entrada. |
+| **173** | **Hyper Luminal** | Eq/Dynamics | Compresor híbrido con 3 topologías conmutables (**BUS / FET / SYM**), filtro HPF en sidechain, *Blend* paralelo pre-salida y *Clean Boost*. |
+| **174** | **BigSky MX** | Reverb/Delay | Motor dual híbrido (`DualHybridReverbEffect`) con decaimientos independientes A/B, balance A/B, modulación, pre-delay hasta 250 ms y *trails* estéreo. |
+| **175** | **MercuryX** | Reverb/Delay | Reverb dinámica modular (`MercuryDynamicReverbEffect`) de alta densidad con modulación orgánica, tono esculpible y *fade-in* de 64 frames sin clicks. |
+| **176** | **Golden Verb** | Reverb/Delay | Triple reverb vintage (`VintageTripleReverbEffect`: Hall/Plate/Spring) con coloración analógica clásica y cola natural en estéreo real. |
+| **177** | **Ventris Dual** | Reverb/Delay | Motor dual con *spillover* (`DualSpilloverReverbEffect`) para combinar espacios complejos con *trails* impecables al hacer bypass. |
+| **178** | **Blackhole** | Reverb/Delay | Reverb ambiental espacial infinita (`BlackholeReverbEffect`) con gravedad/modulación profunda para texturas cinematográficas y *pads*. |
+
+---
+
 ## Características Principales
 
 - **Doble Bloque NAM en Cadena**:
   - **Pedal Anxiety OD (NAM)** (y Anxiety OD V2): Inferencia transparente como pedal de saturación/overdrive con controles de Input Trim, Level y selector de modelo.
   - **Amplificador 82 LEAD 800 (NAM)**: Cabezal completo con inferencia NAM y **Tone Stack Activo** de 3 bandas (Bass a 100 Hz, Mid a 750 Hz, Treble a 3.5 kHz, Presence a 6 kHz) y filtro **Tight Cut HPF** a 150 Hz conmutable.
 - **Inferencia de Ultra Baja Latencia**:
-  - Motor compilado con soporte vectorial ARM Cortex-A9 NEON (`-mfpu=neon-vfpv4 -mfloat-abi=hard`).
+  - Motor compilado con soporte vectorial ARMv7-A Cortex-A17 NEON (`-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard`).
   - Hilo de audio en tiempo real protegido contra caídas de buffer (*underruns*).
 - **Transición Suave Duck & Switch**:
   - Rampa matemática de coseno elevado (*raised-cosine*) de 100 ms al cambiar de perfil, eliminando ruidos, clicks o zumbidos digitales.

@@ -266,6 +266,15 @@ void ReactiveLoadSimulator::setPhysicalConfig(const PhysicalConfig& config) noex
   config_.dcBlockerHz = clampFinite(config_.dcBlockerHz, 2.0f, 40.0f, 12.0f);
   config_.minRmsOhms = clampFinite(config_.minRmsOhms, 0.01f, 5.0f, 0.05f);
   config_.denormalFloor = clampFinite(config_.denormalFloor, 1.0e-30f, 1.0e-12f, 1.0e-18f);
+  config_.maxExcursionF0Shift = clampFinite(config_.maxExcursionF0Shift, 0.0f, 0.30f, 0.18f);
+  config_.backEmfCoupling = clampFinite(config_.backEmfCoupling, 0.0f, 0.22f, 0.16f);
+  config_.otHysteresis = clampFinite(config_.otHysteresis, 0.0f, 0.25f, 0.14f);
+  config_.sagDampingCoupling = clampFinite(config_.sagDampingCoupling, 0.0f, 0.40f, 0.22f);
+  config_.coneBlNonlinearity = clampFinite(config_.coneBlNonlinearity, 0.0f, 0.35f, 0.18f);
+  config_.otHystCornerHz = clampFinite(config_.otHystCornerHz, 40.0f, 800.0f, 180.0f);
+  config_.bemfLpCornerHz = clampFinite(config_.bemfLpCornerHz, 120.0f, 1500.0f, 600.0f);
+  config_.sagAttackMs = clampFinite(config_.sagAttackMs, 1.0f, 100.0f, 8.0f);
+  config_.sagReleaseMs = clampFinite(config_.sagReleaseMs, 15.0f, 1000.0f, 120.0f);
 
   if (prepared_)
   {
@@ -314,6 +323,12 @@ void ReactiveLoadSimulator::updateTimeConstants() noexcept
   fluxG_ = static_cast<float>(wcFlux / (1.0 + wcFlux));
 
   dcR_ = std::exp(-2.0f * kPiF * std::min(config_.dcBlockerHz, fs * 0.1f) / fs);
+
+  // v2.8 coupled electro-mechanical time constants (OT hysteresis, Back-EMF LPF, coupled sag)
+  otHystAlpha_ = 1.0f - std::exp(-2.0f * kPiF * std::min(config_.otHystCornerHz, fs * 0.25f) / fs);
+  bemfLpAlpha_ = 1.0f - std::exp(-2.0f * kPiF * std::min(config_.bemfLpCornerHz, fs * 0.30f) / fs);
+  sagAtkAlpha_ = 1.0f - std::exp(-1.0f / std::max(config_.sagAttackMs * 0.001f * fs, 1.0f));
+  sagRelAlpha_ = 1.0f - std::exp(-1.0f / std::max(config_.sagReleaseMs * 0.001f * fs, 1.0f));
 }
 
 float ReactiveLoadSimulator::flushDenormal(float v) const noexcept
@@ -523,8 +538,9 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
     return dry;
 
   ChannelState& ch = channels_[static_cast<std::uint32_t>(chIndex)];
+  const float sagNorm = std::min(ch.sagCoupledEnv, 1.0f);
 
-  // --- Stage 1: 1/f-weighted Output Transformer core soft saturation (pre-divider) ---
+  // --- Stage 1: 1/f-weighted Output Transformer core hysteresis + sag-coupled soft saturation ---
   const float vFlux = fluxG_ * (dry - ch.fluxLpState);
   const float xFlux = ch.fluxLpState + vFlux;
   ch.fluxLpState = flushDenormal(xFlux + vFlux);
@@ -532,13 +548,20 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
   float xOt = dry;
   if (otDrive_ > 0.0f)
   {
-    const float yFlux = (fastTanhC1(otDrive_ * xFlux + otBias_) - otBiasSat_) * otSlopeInv_;
+    const float otDriveEff = otDrive_ * (1.0f + 0.35f * sagNorm);
+    const float hDrive = otDriveEff * (xFlux + config_.otHysteresis * ch.otHystState);
+    const float yFlux = (fastTanhC1(hDrive + otBias_) - otBiasSat_) * otSlopeInv_;
+    ch.otHystState = flushDenormal(ch.otHystState + otHystAlpha_ * (yFlux - ch.otHystState));
     const float deltaNl = yFlux - xFlux;
     const float deltaDcFree = deltaNl - ch.dcX1 + dcR_ * ch.dcY1;
     ch.dcX1 = deltaNl;
     ch.dcY1 = flushDenormal(deltaDcFree);
     xOt = dry + ch.dcY1;
   }
+
+  // --- Stage 1.5: Bidirectional Back-EMF -> Power-Amp NFB pushback (strictly passive loop) ---
+  const float bemfGain = config_.backEmfCoupling * (1.0f - 0.5f * smDamping_.current) * smThump_.current;
+  const float xCoupled = xOt - bemfGain * ch.backEmfState;
 
   // --- Stage 2: Dynamically modulated mechanical resonance tank Z_res(s) via TPT ZDF-SVF ---
   const float envThermal = std::sqrt(std::max(ch.envThermalSq, 0.0f));
@@ -550,27 +573,34 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
   ch.lastReEff = reEff;
   ch.lastRmsEff = rmsEff;
 
-  const float denomR = reEff + cachedRoutRes_;
+  // Coupled power-supply sag relaxes effective damping factor (speaker blooms on attack, then tightens)
+  const float rOutEff = cachedRoutRes_ * (1.0f + config_.sagDampingCoupling * sagNorm);
+  const float denomR = reEff + rOutEff;
   const float invDenomR = 1.0f / denomR;
   const float k = cachedZ0_ * (1.0f / rmsEff + invDenomR);
   const float m1 = cachedZ0_ * (1.0f / reEff - invDenomR);
 
-  const float g = svfG_;
+  // Dynamic suspension stiffening Kms(x) -> upward resonant frequency f0 shift on heavy cone excursion
+  const float f0Shift = 1.0f + config_.maxExcursionF0Shift * smThump_.current * std::min(envExcursion, 1.0f);
+  ch.lastF0ShiftRatio = f0Shift;
+  const float g = std::clamp(svfG_ * f0Shift, 1.0e-4f, 0.85f);
   const float a1 = 1.0f / (1.0f + g * (g + k));
   const float a2 = g * a1;
   const float a3 = g * a2;
 
-  const float v3 = xOt - ch.svfIc2;
+  const float v3 = xCoupled - ch.svfIc2;
   const float v1 = a1 * ch.svfIc1 + a2 * v3;
   const float v2 = ch.svfIc2 + a2 * ch.svfIc1 + a3 * v3;
   ch.svfIc1 = flushDenormal(2.0f * v1 - ch.svfIc1);
   ch.svfIc2 = flushDenormal(2.0f * v2 - ch.svfIc2);
 
-  const float yRes = xOt + m1 * v1;
+  // Asymmetric BL(x) elastic cone excursion compression using SVF displacement state v2
+  const float v1Eff = v1 / (1.0f + config_.coneBlNonlinearity * smThump_.current * v2 * v2);
+  const float yRes = xCoupled + m1 * v1Eff;
 
-  // Update cabinet coil current & cone excursion RMS envelopes from exact SVF tank states
-  const float vRes = (cachedZ0_ * invDenomR) * v1;
-  const float iCab = (xOt - vRes) * invDenomR;
+  // Update cabinet coil current, cone excursion, Back-EMF & coupled power-supply sag states
+  const float vRes = (cachedZ0_ * invDenomR) * v1Eff;
+  const float iCab = (xCoupled - vRes) * invDenomR;
   const float iScaled = iCab * cachedCoilCurrentScale_;
   const float iSq = iScaled * iScaled;
   const float excDrive = config_.excursionVelocityScale * vRes;
@@ -580,8 +610,13 @@ float ReactiveLoadSimulator::processChannelSample(float rawX, int chIndex) noexc
   ch.envThermalSq = flushDenormal(ch.envThermalSq + thAlpha * (iSq - ch.envThermalSq));
   ch.envExcursionSq = flushDenormal(ch.envExcursionSq + excursionAlpha_ * (excSq - ch.envExcursionSq));
 
+  ch.backEmfState = flushDenormal(ch.backEmfState + bemfLpAlpha_ * (fastTanhC1(vRes) - ch.backEmfState));
+  const float sagTarget = std::min(std::sqrt(std::max(iSq + 0.5f * excDrive * excDrive, 0.0f)), 1.5f);
+  const float sagAlpha = (sagTarget > ch.sagCoupledEnv) ? sagAtkAlpha_ : sagRelAlpha_;
+  ch.sagCoupledEnv = flushDenormal(ch.sagCoupledEnv + sagAlpha * (sagTarget - ch.sagCoupledEnv));
+
   // Thermal DC compression factor (0 dB when cold, gentle ~0.5-1.1 dB drop when coil heats)
-  const float thermalGain = (cachedRe0_ + cachedRoutRes_) * invDenomR;
+  const float thermalGain = (cachedRe0_ + rOutEff) * invDenomR;
 
   // --- Stage 3: Voice-coil inductance & NFB presence via TDF-II Biquad ---
   const float yVoice = b0_ * yRes + ch.bqZ1;
@@ -651,6 +686,12 @@ float ReactiveLoadSimulator::getLastRmsEffective(int channel) const noexcept
 {
   const int chIndex = (channel == 1) ? 1 : 0;
   return channels_[static_cast<std::uint32_t>(chIndex)].lastRmsEff;
+}
+
+float ReactiveLoadSimulator::getLastF0ShiftRatio(int channel) const noexcept
+{
+  const int chIndex = (channel == 1) ? 1 : 0;
+  return channels_[static_cast<std::uint32_t>(chIndex)].lastF0ShiftRatio;
 }
 
 } // namespace dsp

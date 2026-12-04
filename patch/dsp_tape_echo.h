@@ -312,8 +312,9 @@ struct TapeEchoInstance
           (fast_tanh(lp_fb * drive + spec.sat_bias) - bias_t) / (drive * (1.0f - bias_t * bias_t));
       fb_state = soft_limit(fb_dc.tick(asym), spec.soft_limit_ceil);
 
-      const float dry_gain = muted_by_bypass ? 1.0f : 1.0f;
-      const float wet_gain = muted_by_bypass ? mix_cur : mix_cur;
+      float dry_gain = 1.0f, wet_gain = 0.0f;
+      if (muted_by_bypass) { dry_gain = 1.0f; wet_gain = std::sin(std::min(mix_cur, 0.5f) * kPi); }
+      else { rack_parallel_mix(mix_cur, dry_gain, wet_gain); }
       float y_l = dry_gain * in0 + wet_gain * wet_l;
       float y_r = dry_gain * in1 + wet_gain * wet_r;
 

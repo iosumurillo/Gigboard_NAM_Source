@@ -95,6 +95,17 @@ public:
     float dcBlockerHz = 12.0f;          // OT asymmetric nonlinear DC blocker cutoff
     float minRmsOhms = 0.05f;           // Floor preventing singular Q when peak -> 0
     float denormalFloor = 1e-18f;       // Explicit subnormal flush threshold
+
+    // v2.8 Coupled electro-mechanical physics fields
+    float maxExcursionF0Shift = 0.18f;   // Dynamic suspension stiffening Kms(x) -> up to +18% f0 lift on heavy excursion
+    float backEmfCoupling = 0.16f;       // Bidirectional Back-EMF -> NFB pushback gain (clamped <= 0.22 for strict passivity)
+    float otHysteresis = 0.14f;          // OT core B-H magnetic lag feedback (clamped <= 0.25)
+    float sagDampingCoupling = 0.22f;    // Power supply sag -> dynamic Rout increase (damping relaxation on heavy attack)
+    float coneBlNonlinearity = 0.18f;    // Asymmetric BL(x) cone displacement elastic compression
+    float otHystCornerHz = 180.0f;       // OT core magnetic relaxation frequency
+    float bemfLpCornerHz = 600.0f;       // Back-EMF mechanical bandwidth limit
+    float sagAttackMs = 8.0f;            // Coupled power-supply sag attack time
+    float sagReleaseMs = 120.0f;         // Coupled power-supply sag recovery time
   };
 
   ReactiveLoadSimulator() noexcept;
@@ -136,6 +147,7 @@ public:
   float getCalibrationGain() const noexcept { return normGain_; }
   float getLastReEffective(int channel = 0) const noexcept;
   float getLastRmsEffective(int channel = 0) const noexcept;
+  float getLastF0ShiftRatio(int channel = 0) const noexcept;
 
 private:
   struct Smoother
@@ -171,6 +183,12 @@ private:
     float envExcursionSq = 0.0f;
     float lastReEff = 6.2f;
     float lastRmsEff = 42.0f;
+
+    // v2.8 Coupled electro-mechanical state variables
+    float otHystState = 0.0f;
+    float backEmfState = 0.0f;
+    float sagCoupledEnv = 0.0f;
+    float lastF0ShiftRatio = 1.0f;
 
     void reset(float nominalRe, float nominalRms) noexcept;
   };
@@ -230,6 +248,12 @@ private:
   float thermalAtkAlpha_ = 0.0001f;
   float thermalRelAlpha_ = 0.00005f;
   float excursionAlpha_ = 0.0014f;
+
+  // v2.8 Coupled electro-mechanical cached coefficients
+  float otHystAlpha_ = 0.02f;
+  float bemfLpAlpha_ = 0.07f;
+  float sagAtkAlpha_ = 0.002f;
+  float sagRelAlpha_ = 0.0002f;
 
   std::uint32_t coeffDecimCounter_ = 0u;
   bool coeffsDirty_ = true;

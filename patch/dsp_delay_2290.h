@@ -273,8 +273,10 @@ struct Delay2290Instance
       const float wet_l = tap_l * duck_gain;
       const float wet_r = -tap_r * duck_gain;
 
-      float y_l = in0 + mix_cur * wet_l;
-      float y_r = in1 + mix_cur * wet_r;
+      float dry_g = 1.0f, wet_g = 0.0f;
+      rack_parallel_mix(mix_cur, dry_g, wet_g);
+      float y_l = dry_g * in0 + wet_g * wet_l;
+      float y_r = dry_g * in1 + wet_g * wet_r;
 
       if (!muted_by_bypass && engage_counter < spec.engage_ramp_samples)
       {
