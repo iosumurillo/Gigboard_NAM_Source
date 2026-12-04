@@ -142,5 +142,17 @@
     "update_img_bytes": 58263347,
     "update_img_sha256": "e52f2b0a16e9c4f44b53814dfc086ac9f921c2c267ae2820fbfea7ef0ed874b3",
     "notes": "Fix delay/reverb long-repeat distortion (unity multi-head feedback on Space Tape, remove +2.5dB peak inside Memory BBD loop, softClip6dB in CreamOutput, ensure_prepared before setParameters on all 5 Studio Reverbs), match wet levels within +-1dB across all 8 delays/reverbs, soften AnalogBloom upward sustain for clean stock delays, fix ActiveStomp.qml ampImg() for all 10 custom amps in main UX"
+  },
+  {
+    "version": "1.2.3",
+    "timestamp": "2026-12-04T10:25:49+01:00",
+    "branch": "main",
+    "commit": "84ee0b0",
+    "label": "RealAmpFeel-v2.8-OpenDyn",
+    "filename": "HeadRush gigboard Firmware Updater (RealAmpFeel-v2.8-OpenDyn) v1.2.3 (20261204-84ee0b0).exe",
+    "exe_bytes": 59568281,
+    "update_img_bytes": 58264731,
+    "update_img_sha256": "1ab973bcf78a8f028244960888a9fac550a68e41ca93da4cad2bc68346e587a0",
+    "notes": "Add real 12-inch speaker vocal presence (+1.8 dB @ 2.5 kHz, Q=0.85) + smooth 12 dB/oct acoustic cone roll-off (5.4 kHz Cab / 6.2 kHz IR killing >5 kHz digital fizz), disable upward analog_sustain and reduce stacked compression (19.49 dB output span on 20 dB input) for wide-open natural tube dynamics"
   }
 ]

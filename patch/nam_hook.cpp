@@ -3639,33 +3639,35 @@ void write_default_cfg_if_missing(const char* path)
         "# reactive_inductance = 0.50      # 0.0 .. 1.0\n"
         "# reactive_damping = -1.0         # -1.0 = auto, or 0.0 .. 1.0\n"
         "# reactive_thump_dyn = -1.0       # -1.0 = auto (0.55), or 0.0 .. 1.0\n"
-        "# reactive_transformer_sat = 0.42 # 0.0 .. 1.0\n"
+        "# reactive_transformer_sat = 0.22 # 0.0 .. 1.0\n"
         "# reactive_nfb_presence_scale = 0.35\n"
         "# reactive_nfb_depth_scale = 0.35\n"
         "# --- v2.8 Coupled Electro-Mechanical Physics Overrides ---\n"
-        "# reactive_f0_shift = 0.18        # 0.0 .. 0.30 dynamic Kms(x) f0 lift on palm mutes\n"
+        "# reactive_f0_shift = 0.16        # 0.0 .. 0.30 dynamic Kms(x) f0 lift on palm mutes\n"
         "# reactive_bemf_coupling = 0.16   # 0.0 .. 0.22 bidirectional Back-EMF -> NFB pushback\n"
-        "# reactive_ot_hysteresis = 0.14   # 0.0 .. 0.25 OT core B-H magnetic lag\n"
-        "# reactive_sag_damping = 0.22     # 0.0 .. 0.40 sag -> Rout damping relaxation\n"
-        "# reactive_cone_bl = 0.18         # 0.0 .. 0.35 asymmetric BL(x) elastic cone compression\n"
+        "# reactive_ot_hysteresis = 0.10   # 0.0 .. 0.25 OT core B-H magnetic lag\n"
+        "# reactive_sag_damping = 0.12     # 0.0 .. 0.40 sag -> Rout damping relaxation\n"
+        "# reactive_cone_bl = 0.08         # 0.0 .. 0.35 subtle BL(x) cone elasticity\n"
         "\n"
         "# Stock Amp -> Reactive Tube Power Amp + NFB Speaker Impedance\n"
         "poweramp_enable = true\n"
         "poweramp_on_nam = false\n"
         "poweramp_topology = auto          # auto | off | clean | british | modern | class_a | kt88\n"
-        "# poweramp_intensity = 0.72       # 0.0 .. 1.5\n"
-        "# poweramp_sag = 0.60             # 0.0 .. 1.5\n"
+        "# poweramp_intensity = 0.35       # 0.0 .. 1.5 (open dynamic headroom)\n"
+        "# poweramp_sag = 0.28             # 0.0 .. 1.5\n"
         "# poweramp_nfb_depth = 0.75       # 0.0 .. 1.5\n"
         "\n"
-        "# Stock Cab (Cab block): Coil Breakup + Short Stereo ER + Phase + Delay\n"
+        "# Stock Cab (Cab block): Real Speaker Presence + Cone LPF + Subtle Breakup + ER\n"
         "cab_enable = true\n"
-        "# cab_breakup = 0.26              # 0.0 .. 1.0\n"
-        "# cab_er_mix = 0.08               # 0.0 .. 0.50\n"
+        "# cab_breakup = 0.08              # 0.0 .. 1.0\n"
+        "# cab_er_mix = 0.06               # 0.0 .. 0.50\n"
         "# cab_er_size = 1.00              # 0.5 .. 1.5\n"
         "# cab_polarity_180 = false        # false (0 deg) | true (180 deg)\n"
         "# cab_phase_deg = 0.0             # 0.0 .. 180.0 continuous All-Pass phase rotation\n"
         "# cab_phase_hz = 200.0            # 40.0 .. 2000.0 All-Pass pivot Hz\n"
         "# cab_delay_ms = 0.0              # 0.0 .. 50.0 sub-sample alignment delay (ms)\n"
+        "# cab_presence_db = 1.8           # -3.0 .. 4.5 dB real 12\" speaker vocal presence @ 2.5 kHz\n"
+        "# cab_hicut_hz = 5400.0           # 0=off, or 3500..12000 Hz smooth 12 dB/oct cone roll-off\n"
         "\n"
         "# IR / IR (1024) Loader Enhancement\n"
         "ir_enable = true\n"
@@ -3676,12 +3678,14 @@ void write_default_cfg_if_missing(const char* path)
         "# ir_phase_deg = 0.0              # 0.0 .. 180.0\n"
         "# ir_phase_hz = 200.0\n"
         "# ir_delay_ms = 0.0               # 0.0 .. 50.0 ms\n"
+        "# ir_presence_db = 1.2            # -3.0 .. 4.5 dB vocal presence @ 2.5 kHz\n"
+        "# ir_hicut_hz = 6200.0            # 0=off, or 3500..12000 Hz smooth fizz roll-off\n"
         "\n"
-        "# Global Analog Bloom (2x-oversampled Harmonics + Parallel Sustain + Console)\n"
+        "# Global Analog Bloom (2x-oversampled Harmonics + Console; sustain=0 preserves full dynamics)\n"
         "analog_bloom = studio             # off | subtle | studio | lush\n"
-        "# analog_harmonics = 0.52         # 0.0 .. 1.0\n"
-        "# analog_sustain = 0.44           # 0.0 .. 1.0\n"
-        "# analog_console = 0.46           # 0.0 .. 1.0\n",
+        "# analog_harmonics = 0.18         # 0.0 .. 1.0\n"
+        "# analog_sustain = 0.00           # 0.0 .. 1.0\n"
+        "# analog_console = 0.14           # 0.0 .. 1.0\n",
         fp);
     std::fclose(fp);
   }
@@ -4159,6 +4163,8 @@ void process_cab_or_ir_post(void* this_, uint32_t param2, float** input, uint32_
     p.analog_harmonics = cfg.analog_harmonics;
     p.analog_sustain = cfg.analog_sustain;
     p.analog_console = cfg.analog_console;
+    p.presence_db = cfg.ir_presence_db;
+    p.hicut_hz = cfg.ir_hicut_hz;
   }
   else
   {
@@ -4173,6 +4179,8 @@ void process_cab_or_ir_post(void* this_, uint32_t param2, float** input, uint32_
     p.analog_harmonics = cfg.analog_harmonics;
     p.analog_sustain = cfg.analog_sustain;
     p.analog_console = cfg.analog_console;
+    p.presence_db = cfg.cab_presence_db;
+    p.hicut_hz = cfg.cab_hicut_hz;
   }
 
   // Same buffer for both channels -> process once (mono), never twice.

@@ -56,32 +56,34 @@ struct DspEnhanceConfig
   float reactive_inductance = 0.50f;         // 0.0..1.0
   float reactive_damping = -1.0f;            // -1.0 = auto, or 0.0..1.0 manual override
   float reactive_thump_dyn = -1.0f;          // -1.0 = auto, or 0.0..1.0 manual override
-  float reactive_transformer_sat = 0.42f;    // 0.0..1.0 1/f-weighted OT core hysteresis & soft saturation
+  float reactive_transformer_sat = 0.22f;    // 0.0..1.0 transparent on soft picking, warm OT bloom on hard attack
   float reactive_nfb_presence_scale = 0.35f; // 0.0..1.0 amp UI Presence coupling into NFB loop
   float reactive_nfb_depth_scale = 0.35f;    // 0.0..1.0 amp UI Depth/Resonance coupling into NFB loop
-  float reactive_f0_shift = 0.18f;           // 0.0..0.30 dynamic Kms(x) f0 upward shift on heavy excursion
+  float reactive_f0_shift = 0.16f;           // 0.0..0.30 dynamic Kms(x) f0 upward shift on heavy excursion
   float reactive_bemf_coupling = 0.16f;      // 0.0..0.22 bidirectional Back-EMF -> NFB pushback
-  float reactive_ot_hysteresis = 0.14f;      // 0.0..0.25 OT core B-H magnetic lag hysteresis
-  float reactive_sag_damping = 0.22f;        // 0.0..0.40 coupled sag -> dynamic Rout damping relaxation
-  float reactive_cone_bl = 0.18f;            // 0.0..0.35 asymmetric BL(x) elastic cone compression
+  float reactive_ot_hysteresis = 0.10f;      // 0.0..0.25 OT core B-H magnetic lag hysteresis
+  float reactive_sag_damping = 0.12f;        // 0.0..0.40 gentle coupled sag -> dynamic Rout relaxation
+  float reactive_cone_bl = 0.08f;            // 0.0..0.35 subtle asymmetric BL(x) cone elasticity
 
   // Stock Amp -> Tube Power Amp + Reactive Speaker Impedance + NFB
   bool poweramp_enable = true;
   bool poweramp_on_nam = false; // keep pure NAM captures untouched unless explicitly requested
   int32_t poweramp_topo_override = -1; // -1 = auto from stock amp_type; 0..5 = forced topology
-  float poweramp_intensity = 0.72f;    // 0.0..1.5 overall tube power-stage character
-  float poweramp_sag = 0.60f;          // 0.0..1.5 B+ supply & transformer sag scale
+  float poweramp_intensity = 0.35f;    // 0.0..1.5 open dynamic headroom (no artificial squashing)
+  float poweramp_sag = 0.28f;          // 0.0..1.5 natural B+ feel preserving pick transients
   float poweramp_nfb_depth = 0.75f;    // 0.0..1.5 reactive NFB resonance & presence depth
 
   // Cab enhancement (breakup + short stereo early reflections + phase + delay)
   bool cab_enable = true;
-  float cab_breakup = 0.18f;   // 0.0..1.0 subtle speaker cone/coil dynamics (clean on delay tails)
-  float cab_er_mix = 0.07f;    // 0.0..0.50 short stereo room early reflections mix
+  float cab_breakup = 0.08f;   // 0.0..1.0 subtle speaker warmth (preserves full pick dynamics)
+  float cab_er_mix = 0.06f;    // 0.0..0.50 short stereo room early reflections mix
   float cab_er_size = 1.00f;   // 0.5..1.5 spatial scaling of early reflections
   bool cab_polarity_180 = false;
   float cab_phase_deg = 0.0f;  // 0.0..180.0 continuous all-pass phase shift at pivot
   float cab_phase_hz = 200.0f; // 40.0..2000.0 pivot frequency (Hz) for continuous phase shift
   float cab_delay_ms = 0.0f;   // 0.0..50.0 sub-sample alignment delay (ms)
+  float cab_presence_db = 1.8f;// -3.0..4.5 dB real 12" speaker vocal presence @ 2.5 kHz
+  float cab_hicut_hz = 5400.0f;// 0=off or 3500..12000 Hz smooth 12 dB/oct cone roll-off (kills >5kHz fizz)
 
   // IR / IR (1024) enhancement (conservative by default to preserve external IR captures)
   bool ir_enable = true;
@@ -92,12 +94,14 @@ struct DspEnhanceConfig
   float ir_phase_deg = 0.0f;   // 0.0..180.0
   float ir_phase_hz = 200.0f;  // Hz
   float ir_delay_ms = 0.0f;    // 0.0..50.0 ms
+  float ir_presence_db = 1.2f; // -3.0..4.5 dB gentle upper-mid vocal presence @ 2.5 kHz
+  float ir_hicut_hz = 6200.0f; // 0=off or 3500..12000 Hz smooth ultrasonic fizz roll-off
 
   // Global Analog Bloom (2x-oversampled Harmonic Bloom + Parallel Upward Sustain + Console/Tape)
   int32_t analog_bloom_mode = BLOOM_STUDIO; // off | subtle | studio | lush
-  float analog_harmonics = 0.40f;           // 0.0..1.0 band-limited 2f0/3f0 harmonic bloom
-  float analog_sustain = 0.18f;             // 0.0..1.0 gentle micro-sustain (never pumps delay repeats)
-  float analog_console = 0.32f;             // 0.0..1.0 2x-oversampled console/tape output transformer
+  float analog_harmonics = 0.18f;           // 0.0..1.0 subtle harmonic sheen (zero compression)
+  float analog_sustain = 0.00f;             // 0.0..1.0 OFF by default -> preserves 100% natural pick dynamics
+  float analog_console = 0.14f;             // 0.0..1.0 light console warmth (no tape squashing)
 };
 
 namespace detail
@@ -276,16 +280,19 @@ inline void apply_preset(DspEnhanceConfig& cfg, const char* val, size_t vlen)
     cfg.reactive_mix_stock = 0.75f;
     cfg.reactive_mix_custom = 0.85f;
     cfg.reactive_mix_nam = 1.00f;
-    cfg.reactive_transformer_sat = 0.42f;
+    cfg.reactive_transformer_sat = 0.22f;
     cfg.poweramp_enable = true;
-    cfg.poweramp_intensity = 0.72f;
-    cfg.poweramp_sag = 0.60f;
+    cfg.poweramp_intensity = 0.35f;
+    cfg.poweramp_sag = 0.28f;
     cfg.poweramp_nfb_depth = 0.75f;
-    cfg.cab_breakup = 0.26f;
-    cfg.cab_er_mix = 0.08f;
-    cfg.ir_breakup = 0.12f;
+    cfg.cab_breakup = 0.08f;
+    cfg.cab_er_mix = 0.06f;
+    cfg.ir_breakup = 0.06f;
     cfg.ir_er_mix = 0.04f;
-    apply_analog_bloom_preset(cfg, BLOOM_STUDIO);
+    cfg.analog_bloom_mode = BLOOM_STUDIO;
+    cfg.analog_harmonics = 0.18f;
+    cfg.analog_sustain = 0.00f;
+    cfg.analog_console = 0.14f;
   }
   else if (eq_icase(val, vlen, "cranked") || eq_icase(val, vlen, "live"))
   {
@@ -419,12 +426,16 @@ inline void parse_config_line(DspEnhanceConfig& cfg, const char* line)
       {"cab_phase_deg", &DspEnhanceConfig::cab_phase_deg, 0.0f, 180.0f},
       {"cab_phase_hz", &DspEnhanceConfig::cab_phase_hz, 40.0f, 2000.0f},
       {"cab_delay_ms", &DspEnhanceConfig::cab_delay_ms, 0.0f, 50.0f},
+      {"cab_presence_db", &DspEnhanceConfig::cab_presence_db, -3.0f, 4.5f},
+      {"cab_hicut_hz", &DspEnhanceConfig::cab_hicut_hz, 0.0f, 12000.0f},
       {"ir_breakup", &DspEnhanceConfig::ir_breakup, 0.0f, 1.0f},
       {"ir_er_mix", &DspEnhanceConfig::ir_er_mix, 0.0f, 0.50f},
       {"ir_er_size", &DspEnhanceConfig::ir_er_size, 0.5f, 1.5f},
       {"ir_phase_deg", &DspEnhanceConfig::ir_phase_deg, 0.0f, 180.0f},
       {"ir_phase_hz", &DspEnhanceConfig::ir_phase_hz, 40.0f, 2000.0f},
       {"ir_delay_ms", &DspEnhanceConfig::ir_delay_ms, 0.0f, 50.0f},
+      {"ir_presence_db", &DspEnhanceConfig::ir_presence_db, -3.0f, 4.5f},
+      {"ir_hicut_hz", &DspEnhanceConfig::ir_hicut_hz, 0.0f, 12000.0f},
       {"analog_harmonics", &DspEnhanceConfig::analog_harmonics, 0.0f, 1.0f},
       {"analog_sustain", &DspEnhanceConfig::analog_sustain, 0.0f, 1.0f},
       {"analog_console", &DspEnhanceConfig::analog_console, 0.0f, 1.0f},
