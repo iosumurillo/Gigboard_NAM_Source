@@ -75,8 +75,8 @@ struct DspEnhanceConfig
 
   // Cab enhancement (breakup + short stereo early reflections + phase + delay)
   bool cab_enable = true;
-  float cab_breakup = 0.26f;   // 0.0..1.0 subtle speaker cone/coil dynamics
-  float cab_er_mix = 0.08f;    // 0.0..0.50 short stereo room early reflections mix
+  float cab_breakup = 0.18f;   // 0.0..1.0 subtle speaker cone/coil dynamics (clean on delay tails)
+  float cab_er_mix = 0.07f;    // 0.0..0.50 short stereo room early reflections mix
   float cab_er_size = 1.00f;   // 0.5..1.5 spatial scaling of early reflections
   bool cab_polarity_180 = false;
   float cab_phase_deg = 0.0f;  // 0.0..180.0 continuous all-pass phase shift at pivot
@@ -95,9 +95,9 @@ struct DspEnhanceConfig
 
   // Global Analog Bloom (2x-oversampled Harmonic Bloom + Parallel Upward Sustain + Console/Tape)
   int32_t analog_bloom_mode = BLOOM_STUDIO; // off | subtle | studio | lush
-  float analog_harmonics = 0.52f;           // 0.0..1.0 band-limited 2f0/3f0 harmonic bloom
-  float analog_sustain = 0.44f;             // 0.0..1.0 parallel upward micro-sustain on decaying tails
-  float analog_console = 0.46f;             // 0.0..1.0 2x-oversampled console/tape output transformer
+  float analog_harmonics = 0.40f;           // 0.0..1.0 band-limited 2f0/3f0 harmonic bloom
+  float analog_sustain = 0.18f;             // 0.0..1.0 gentle micro-sustain (never pumps delay repeats)
+  float analog_console = 0.32f;             // 0.0..1.0 2x-oversampled console/tape output transformer
 };
 
 namespace detail

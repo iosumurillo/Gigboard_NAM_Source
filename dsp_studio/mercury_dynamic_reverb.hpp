@@ -102,8 +102,8 @@ public:
             const double in = x * 0.4;
             for (int c = 0; c < N; ++c) dl_[c].push(softClip6dB(w[c] + in + noise_.next()));
 
-            const double wL = creamL_.process(1.15 * (v[0] - v[2] + v[4] - v[6]));
-            const double wR = creamR_.process(1.15 * (v[1] - v[3] + v[5] - v[7]));
+            const double wL = creamL_.process(0.58 * (v[0] - v[2] + v[4] - v[6]));
+            const double wR = creamR_.process(0.58 * (v[1] - v[3] + v[5] - v[7]));
             double dryG, wetG;
             rackParallelMix(mix, dryG, wetG);
             outL[i] = static_cast<float>(dL * dryG + wL * wetG);

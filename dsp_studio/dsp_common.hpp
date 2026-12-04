@@ -284,7 +284,7 @@ struct CreamOutput {
     void reset() noexcept { bloom.reset(); air.reset(); lpf.reset(); }
     double process(double x) noexcept {
         const double y = lpf.process(air.process(bloom.process(x)));
-        return std::tanh(y * 0.85) / 0.85;
+        return softClip6dB(y);
     }
 };
 

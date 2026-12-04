@@ -104,7 +104,7 @@ public:
                 const double sgn = ((c >> 1) & 1) ? -1.0 : 1.0;  // c%4 in {0,1} -> +, {2,3} -> -
                 if (c & 1) wR += sgn * ts; else wL += sgn * ts;
             }
-            wL = creamL_.process(wL * 0.52); wR = creamR_.process(wR * 0.52);
+            wL = creamL_.process(wL * 0.55); wR = creamR_.process(wR * 0.55);
             double dryG, wetG;
             rackParallelMix(mix, dryG, wetG);
             outL[i] = static_cast<float>(dL * dryG + wL * wetG);

@@ -69,7 +69,7 @@ public:
                 case 1: plate_.process(x, decay, damp, mod, slow, wL, wR); break;
                 default: hall_.process(x, decay, damp, mod, slow, wL, wR); break;
             }
-            wL = creamL_.process(wL) * modeFade_; wR = creamR_.process(wR) * modeFade_;
+            wL = creamL_.process(wL * 1.05) * modeFade_; wR = creamR_.process(wR * 1.05) * modeFade_;
             double dryG, wetG;
             rackParallelMix(mix, dryG, wetG);
             outL[i] = static_cast<float>(dL * dryG + wL * wetG);

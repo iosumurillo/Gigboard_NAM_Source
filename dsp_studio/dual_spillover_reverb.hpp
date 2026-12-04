@@ -68,7 +68,7 @@ public:
                 L += l; R += r;
             }
             const double M = 0.5 * (L + R), S = 0.5 * (L - R) * width;
-            const double wL = creamL_.process((M + S) * 3.2), wR = creamR_.process((M - S) * 3.2);
+            const double wL = creamL_.process((M + S) * 3.4), wR = creamR_.process((M - S) * 3.4);
             double dryG, wetG;
             rackParallelMix(mix, dryG, wetG);
             outL[i] = static_cast<float>(dL * dryG + wL * wetG);

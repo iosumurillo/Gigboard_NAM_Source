@@ -40,11 +40,15 @@ public:
         std::memset(zero_, 0, sizeof(zero_));
     }
 
-    void prewarm(double fs = 48000.0) {
+    void ensure_prepared(double fs) noexcept {
         if (prepared_fs_ <= 0.0) {
             fx_.prepare(fs, kChunk);
             prepared_fs_ = fs;
         }
+    }
+
+    void prewarm(double fs = 48000.0) {
+        ensure_prepared(fs);
     }
 
     void reset() noexcept {
@@ -122,6 +126,7 @@ public:
     BigSkyMxInstance() {}
     void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
                        int num_frames, double fs, bool bypassed, const BigSkyMxParams& p) noexcept {
+        ensure_prepared(fs);
         fx_.setParameters(p.preDelayMs, p.decayA, p.decayB, p.dampingHz, p.toneHz,
                           p.modDepth, p.balanceAB, p.mix, p.routingMode);
         process_common(in_l, in_r, out_l, out_r, num_frames, fs, bypassed, p.trails);
@@ -145,6 +150,7 @@ public:
     MercuryXInstance() {}
     void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
                        int num_frames, double fs, bool bypassed, const MercuryXParams& p) noexcept {
+        ensure_prepared(fs);
         fx_.setParameters(p.decaySec, p.swellBloom, p.modDepth, p.pitchMix,
                           p.pitchInterval, p.highCutHz, p.dynamics, p.mix);
         process_common(in_l, in_r, out_l, out_r, num_frames, fs, bypassed, p.trails);
@@ -166,6 +172,7 @@ public:
     GoldenVerbInstance() {}
     void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
                        int num_frames, double fs, bool bypassed, const GoldenVerbParams& p) noexcept {
+        ensure_prepared(fs);
         fx_.setParameters(p.mode, p.preDelayMs, p.decaySec, p.dampingHz, p.modDepth, p.mix);
         process_common(in_l, in_r, out_l, out_r, num_frames, fs, bypassed, p.trails);
     }
@@ -188,6 +195,7 @@ public:
     VentrisDualInstance() : last_swap_toggle_(false) {}
     void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
                        int num_frames, double fs, bool bypassed, const VentrisDualParams& p) noexcept {
+        ensure_prepared(fs);
         fx_.setParameters(p.preDelayMs, p.erLevel, p.decaySec, p.dampingHz,
                           p.modDepth, p.stereoWidth, p.mix);
         if (p.swap_toggle != last_swap_toggle_) {
@@ -218,6 +226,7 @@ public:
     BlackholeInstance() {}
     void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
                        int num_frames, double fs, bool bypassed, const BlackholeParams& p) noexcept {
+        ensure_prepared(fs);
         fx_.setParameters(p.preDelayMs, p.gravity, p.size, p.modDepth, p.modRate,
                           p.lowLevelDb, p.highLevelDb, p.mix);
         process_common(in_l, in_r, out_l, out_r, num_frames, fs, bypassed, p.trails);

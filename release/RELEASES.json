@@ -130,5 +130,17 @@
     "update_img_bytes": 58250199,
     "update_img_sha256": "5de0dc8e2c694cacee9bfcdc78ad5ff48d66ad245ab802c776e44d417d919ab7",
     "notes": "Sync dsp_enhance.cfg template with v2.8 defaults (commented fine overrides so C++ v2.8 defaults always apply unless overridden), expose 5 v2.8 coupled physics keys (f0_shift, bemf_coupling, ot_hysteresis, sag_damping, cone_bl) for hot-reload, auto speaker_thump_dyn=0.55"
+  },
+  {
+    "version": "1.2.2",
+    "timestamp": "2026-12-04T10:15:36+01:00",
+    "branch": "main",
+    "commit": "88deef6",
+    "label": "RealAmpFeel-v2.8-CleanFX",
+    "filename": "HeadRush gigboard Firmware Updater (RealAmpFeel-v2.8-CleanFX) v1.2.2 (20261204-88deef6).exe",
+    "exe_bytes": 59566753,
+    "update_img_bytes": 58263347,
+    "update_img_sha256": "e52f2b0a16e9c4f44b53814dfc086ac9f921c2c267ae2820fbfea7ef0ed874b3",
+    "notes": "Fix delay/reverb long-repeat distortion (unity multi-head feedback on Space Tape, remove +2.5dB peak inside Memory BBD loop, softClip6dB in CreamOutput, ensure_prepared before setParameters on all 5 Studio Reverbs), match wet levels within +-1dB across all 8 delays/reverbs, soften AnalogBloom upward sustain for clean stock delays, fix ActiveStomp.qml ampImg() for all 10 custom amps in main UX"
   }
 ]

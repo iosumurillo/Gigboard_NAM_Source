@@ -33,7 +33,7 @@ struct TapeEchoSpec
 
   float min_delay_ms = 20.0f;
   float max_head1_delay_ms = 1200.0f; // Head 3 (2.0x) <= 2400 ms (fits 262144 buffer @ 96 kHz)
-  float max_feedback = 1.10f;         // 110% feedback enters warm self-oscillation
+  float max_feedback = 0.92f;         // Musical long repeats without runaway distortion
 
   // Transport mechanics
   float wow_min_hz = 0.60f;
@@ -54,12 +54,12 @@ struct TapeEchoSpec
   float fb_lpf_min_hz = 1800.0f; // Warm aged tape (tape_age = 1.0)
   float fb_lpf_max_hz = 5500.0f; // Fresh tape (tape_age = 0.0)
   float fb_lpf_q = 0.85f;        // Subtle head-bump resonance
-  float sat_drive_min = 1.15f;
-  float sat_drive_max = 2.35f;
+  float sat_drive_min = 0.35f;
+  float sat_drive_max = 0.80f;
   float sat_bias = 0.14f;        // Asymmetric even-harmonic magnetic hysteresis
   float soft_limit_ceil = 0.92f; // Guarantees bounded warm self-oscillation
 
-  float wet_trim = 0.90f;
+  float wet_trim = 1.45f;
   float param_smooth_hz = 18.0f;
   int32_t engage_ramp_samples = 64;
 };
@@ -301,10 +301,11 @@ struct TapeEchoInstance
       const float wet_l = sum_l * head_norm * spec.wet_trim;
       const float wet_r = sum_r * head_norm * spec.wet_trim;
 
-      // Magnetic Feedback Chain (in exact order):
+      // Magnetic Feedback Chain (unity-normalized across active heads so multi-head never blows up):
       // 1) 1-pole HPF @ 110 Hz -> 2) 2nd-order resonant LPF (Q=0.85, 1.8..5.5 kHz) ->
-      // 3) Asymmetric hysteresis saturation (tanh(x*drive + bias) - tanh(bias)) + soft-limiter
-      const float hp_fb = fb_hpf.tick_hpf(fb_raw * head_norm);
+      // 3) Gentle asymmetric hysteresis saturation + high-headroom soft-limiter
+      const float fb_head_norm = (active_heads > 1) ? (1.0f / static_cast<float>(active_heads)) : 1.0f;
+      const float hp_fb = fb_hpf.tick_hpf(fb_raw * fb_head_norm);
       const float lp_fb = fb_lpf.tick(hp_fb);
       const float drive = spec.sat_drive_min + (spec.sat_drive_max - spec.sat_drive_min) * age_cur;
       const float bias_t = fast_tanh(spec.sat_bias);

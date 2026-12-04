@@ -61,8 +61,8 @@ public:
             const double xB = routing == 1 ? 0.5 * (aL + aR) : x;
             b_.process(xB, decB, mod, bL, bR);
 
-            const double wL = creamL_.process(toneL_.process((1.0 - bal) * aL + bal * bL) * 2.8);
-            const double wR = creamR_.process(toneR_.process((1.0 - bal) * aR + bal * bR) * 2.8);
+            const double wL = creamL_.process(toneL_.process((1.0 - bal) * aL + bal * bL) * 2.2);
+            const double wR = creamR_.process(toneR_.process((1.0 - bal) * aR + bal * bR) * 2.2);
             double dryG, wetG;
             rackParallelMix(mix, dryG, wetG);
             outL[i] = static_cast<float>(dl * dryG + wL * wetG);

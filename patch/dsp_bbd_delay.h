@@ -26,14 +26,14 @@ struct BbdDelaySpec
   float min_delay_ms = 32.0f;
   float max_delay_ms = 1520.0f; // fits cleanly inside 262144 buffer even at 96 kHz
   float right_clock_offset = 1.012f;
-  float max_feedback = 0.98f;
+  float max_feedback = 0.90f;
 
   // Compander (NE570/SA571 style 2:1 / 1:2, 50 ms release)
   float comp_attack_ms = 2.5f;
   float comp_release_ms = 50.0f;
   float comp_threshold = 0.12f; // ~ -18.4 dBFS
-  float exp_max_gain = 3.50f;
-  float exp_min_gain = 0.50f;
+  float exp_max_gain = 1.35f;
+  float exp_min_gain = 0.65f;
 
   // BBD Loop Voicing & 4th-order Butterworth LPF (2.2 kHz DM-2 .. 3.5 kHz DMM)
   float loop_hpf_hz = 75.0f;
@@ -51,8 +51,8 @@ struct BbdDelaySpec
   float max_lfo_depth_ms = 4.00f;
 
   // Warm BBD bucket saturation
-  float sat_drive_min = 1.10f;
-  float sat_drive_max = 2.50f;
+  float sat_drive_min = 0.30f;
+  float sat_drive_max = 0.75f;
   float sat_bias = 0.09f;
   float soft_limit_ceil = 0.94f;
 
@@ -282,8 +282,8 @@ struct BbdDelayInstance
       for (size_t c = 0; c < kMaxChannels; ++c)
       {
         const float hp = loop_hpf[c].tick_hpf(tap[c]);
-        const float warm = loop_warmth[c].tick(hp);
-        const float aa = loop_lpf2[c].tick(loop_lpf1[c].tick(warm));
+        // Keep feedback loop unity-gain (no >0 dB peak boost inside loop -> prevents 400 Hz runaway/clipping)
+        const float aa = loop_lpf2[c].tick(loop_lpf1[c].tick(hp));
         const float asym =
             (fast_tanh(aa * drive + spec.sat_bias) - sat_bias_t) / (drive * (1.0f - sat_bias_t * sat_bias_t));
         filtered_fb[c] = soft_limit(loop_dc[c].tick(asym), spec.soft_limit_ceil);
