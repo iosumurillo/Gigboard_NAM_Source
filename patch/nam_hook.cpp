@@ -5470,10 +5470,15 @@ extern "C" void nam_process_memory_bbd(void* this_, uint32_t /*param2*/, float**
   //   +0x664 (u8)  : Hiss -> DM-2 Dark Mode bool (0=DMM 3.5kHz, 1=DM-2 2.2kHz)
   const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
   const float spd_raw = read_finite_float_clamped(this_, 0x630u, 0.0f, 10.0f, 0.70f);
+  // Stock BBDDelay Engine +0x5fc stores normalized knob position [0..1] (fed to LUT 0x29d9db0 in stock Evil).
+  // Map [0..1] to musical analog delay range 32..1200 ms (0.50 -> ~356 ms DMM sweet spot), or accept direct ms if > 1.5f.
+  const float delay_raw = read_finite_float_clamped(this_, 0x5fcu, 0.0f, 1520.0f, 0.50f);
 
   hr_dsp::BbdDelayParams p{};
   p.enable = !io.bypassed;
-  p.delay_ms = read_finite_float_clamped(this_, 0x5fcu, 32.0f, 1520.0f, 300.0f);
+  p.delay_ms = (delay_raw > 1.5f)
+      ? std::clamp(delay_raw, 32.0f, 1520.0f)
+      : (32.0f + 1168.0f * std::pow(std::clamp(delay_raw, 0.0f, 1.0f), 1.85f));
   p.input_gain = read_finite_float_clamped(this_, 0x610u, 0.0f, 1.0f, 0.50f);
   p.feedback = read_finite_float_clamped(this_, 0x624u, 0.0f, 1.0f, 0.43f);
   p.lfo_speed_hz = std::clamp(spd_raw, 0.05f, 6.0f);
@@ -5564,16 +5569,21 @@ extern "C" void nam_process_bigsky_mx(void* this_, uint32_t /*param2*/, float** 
   const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
   const float raw_lc = read_finite_float_clamped(this_, 0x39cu, 0.0f, 2000.0f, 1000.0f);
   const float raw_hc = read_finite_float_clamped(this_, 0x3a8u, 0.0f, 20000.0f, 9000.0f);
+  const float raw_pre = read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 375.0f);
+  const float raw_bal = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.50f);
   hr_dsp::BigSkyMxParams p{};
-  p.preDelayMs = std::clamp(read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 20.0f), 0.0f, 250.0f);
-  p.decayA = 0.2f + read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.25f) * 19.8f;
-  p.decayB = 0.2f + std::clamp(read_finite_float_clamped(this_, 0x384u, 0.0f, 1.5f, 0.40f) / 1.5f, 0.0f, 1.0f) * 29.8f;
-  p.dampingHz = (raw_lc > 1.5f) ? std::clamp(raw_lc * 6.0f, 500.0f, 16000.0f) : (500.0f + raw_lc * 15500.0f);
-  p.toneHz = (raw_hc > 1.5f) ? std::clamp(raw_hc, 1000.0f, 18000.0f) : (1000.0f + raw_hc * 17000.0f);
-  p.modDepth = read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.45f);
-  p.balanceAB = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.50f);
+  // Scale DynDelay 0..4000ms -> 0..120ms musical pre-delay (stock default 375ms -> ~11ms!)
+  p.preDelayMs = (raw_pre / 4000.0f) * 120.0f;
+  p.decayA = 0.5f + read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.30f) * 15.5f;
+  p.decayB = 0.8f + std::clamp(read_finite_float_clamped(this_, 0x384u, 0.0f, 1.5f, 0.50f) / 1.5f, 0.0f, 1.0f) * 24.2f;
+  p.dampingHz = (raw_lc > 1.5f) ? std::clamp(raw_lc * 8.0f, 1200.0f, 16000.0f) : (1200.0f + raw_lc * 14800.0f);
+  p.toneHz = (raw_hc > 1.5f) ? std::clamp(raw_hc, 1500.0f, 18000.0f) : (1500.0f + raw_hc * 16500.0f);
+  p.modDepth = read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.40f);
+  // EnvFbk defaults to 0.0 in DynDelay -> treat <0.02 as 50/50 balanced A+B so both engines shine
+  p.balanceAB = (raw_bal < 0.02f) ? 0.50f : raw_bal;
   p.mix = read_finite_float_clamped(this_, 0x3d8u, 0.0f, 1.0f, 0.35f);
-  p.routingMode = read_u8_flag(this_, 0x374u) ? 1 : 0;
+  // Stereo flag defaults ON in DynDelay -> ON = Parallel (0, lush default), OFF = Series (1)
+  p.routingMode = read_u8_flag(this_, 0x374u) ? 0 : 1;
   p.trails = io.trails;
   inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, fs, io.bypassed, p);
   if (!io.bypassed || io.trails)
@@ -5632,8 +5642,9 @@ extern "C" void nam_process_golden_verb(void* this_, uint32_t /*param2*/, float*
   const float ratio = std::clamp(read_finite_float_clamped(this_, 0x384u, 0.0f, 1.5f, 0.75f) / 1.5f, 0.0f, 1.0f);
   hr_dsp::GoldenVerbParams p{};
   p.mode = (ratio < 0.33f) ? 0 : ((ratio < 0.67f) ? 1 : 2);
-  p.preDelayMs = std::clamp(read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 10.0f), 0.0f, 200.0f);
-  p.decaySec = 0.2f + read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.25f) * 11.8f;
+  // Scale DynDelay 0..4000ms -> 0..100ms musical pre-delay (stock default 375ms -> ~9ms!)
+  p.preDelayMs = (read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 375.0f) / 4000.0f) * 100.0f;
+  p.decaySec = 0.6f + read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.30f) * 11.4f;
   p.dampingHz = (raw_hc > 1.5f) ? std::clamp(raw_hc, 1000.0f, 16000.0f) : (1000.0f + raw_hc * 15000.0f);
   p.modDepth = read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.30f);
   p.mix = read_finite_float_clamped(this_, 0x3d8u, 0.0f, 1.0f, 0.30f);
@@ -5659,7 +5670,7 @@ extern "C" void nam_process_ventris_dual(void* this_, uint32_t /*param2*/, float
   const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
   const float raw_hc = read_finite_float_clamped(this_, 0x3a8u, 0.0f, 20000.0f, 6500.0f);
   hr_dsp::VentrisDualParams p{};
-  p.preDelayMs = std::clamp(read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 15.0f), 0.0f, 300.0f);
+  p.preDelayMs = (read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 375.0f) / 4000.0f) * 120.0f;
   p.erLevel = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.50f);
   p.decaySec = 0.2f + read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.20f) * 29.8f;
   p.dampingHz = (raw_hc > 1.5f) ? std::clamp(raw_hc, 800.0f, 16000.0f) : (800.0f + raw_hc * 15200.0f);
@@ -5690,9 +5701,11 @@ extern "C" void nam_process_blackhole(void* this_, uint32_t /*param2*/, float** 
   const float raw_hc = read_finite_float_clamped(this_, 0x3a8u, 0.0f, 20000.0f, 7000.0f);
   const bool freeze = false;  // Stereo flag defaults ON in DynDelay template -> never use it as Freeze
   hr_dsp::BlackholeParams p{};
-  p.preDelayMs = std::clamp(read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 0.0f), 0.0f, 500.0f);
-  const float fb = read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.60f);
-  p.gravity = (fb < 0.25f) ? ((fb / 0.25f) - 1.0f) : ((fb - 0.25f) / 0.75f);
+  // Scale DynDelay 0..4000ms -> 0..150ms musical pre-delay (stock default 375ms -> ~14ms!)
+  p.preDelayMs = (read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 375.0f) / 4000.0f) * 150.0f;
+  const float fb = read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.55f);
+  // Smooth controllable gravity: 0..0.20 reverse swell, 0.20..1.0 forward cosmic decay (never runaway)
+  p.gravity = (fb < 0.20f) ? ((fb / 0.20f) - 1.0f) : std::min(0.95f, (fb - 0.20f) / 0.80f);
   p.size = 0.40f + 0.60f * read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.70f);
   p.modDepth = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.30f);
   p.modRate = 0.05f + std::clamp(read_finite_float_clamped(this_, 0x384u, 0.0f, 1.5f, 0.12f) / 1.5f, 0.0f, 1.0f) * 4.95f;

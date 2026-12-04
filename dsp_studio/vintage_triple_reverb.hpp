@@ -69,9 +69,9 @@ public:
                 case 1: plate_.process(x, decay, damp, mod, slow, wL, wR); break;
                 default: hall_.process(x, decay, damp, mod, slow, wL, wR); break;
             }
-            wL = creamL_.process(wL * 1.05) * modeFade_; wR = creamR_.process(wR * 1.05) * modeFade_;
-            double dryG, wetG;
-            rackParallelMix(mix, dryG, wetG);
+            wL = creamL_.process(wL * 1.15) * modeFade_; wR = creamR_.process(wR * 1.15) * modeFade_;
+            const double dryG = (mix <= 0.5) ? 1.0 : std::cos((mix - 0.5) * kPi);
+            const double wetG = std::sin(mix * 0.5 * kPi);
             outL[i] = static_cast<float>(dL * dryG + wL * wetG);
             outR[i] = static_cast<float>(dR * dryG + wR * wetG);
         }
@@ -100,7 +100,7 @@ private:
                 dl[k].allocate(static_cast<int>(len[k] + 2.0 * maxMod) + 8);
                 lfo[k].prepare(fs); lfo[k].setRate(hz[k]);
                 hpf[k].setHighpass(fs, 140.0, 0.7071);
-                lpf[k].setLowpass(fs, 3800.0, 1.2);
+                lpf[k].setLowpass(fs, 4200.0, 0.7071);
             }
         }
         void reset() noexcept {
@@ -123,12 +123,12 @@ private:
                 const double src = y[1 - k];  // cross feedback
                 double f = damp[1 - k].process(lpf[1 - k].process(hpf[1 - k].process(src)));
                 f = std::tanh(1.2 * f) / 1.2;
-                // 3.8 kHz Q=1.2 peaks at +1.6 dB: compensate to keep loop gain < 1
-                f *= t60Gain(len[1 - k] + maxMod, t60, fs) * 0.83;
+                // Flat Butterworth LPF -> exact t60 decay (was * 0.83 which killed Spring65 tail to 0.2s!)
+                f *= std::min(0.995, t60Gain(len[1 - k] + maxMod, t60, fs));
                 push[k] = softClip6dB(d + f + noise.next());
             }
             dl[0].push(push[0]); dl[1].push(push[1]);
-            wl = softClip6dB(y[0] * 2.6); wr = softClip6dB(y[1] * 2.6);
+            wl = softClip6dB(y[0] * 1.6); wr = softClip6dB(y[1] * 1.6);
         }
     };
 
@@ -167,7 +167,7 @@ private:
             for (int k = 0; k < 2; ++k) { ap[k].reset(); dl[k].clear(); shelf[k].reset(); presence[k].reset(); lfo[k].reset(k * 0.25); fb[k] = 0.0; }
         }
         void process(double in, double t60, double dampHz, double mod, bool slow, double& wl, double& wr) noexcept {
-            if (slow) for (auto& s : shelf) s.setHighShelf(fs, dampHz, 0.7071, -3.0);
+            if (slow) for (auto& s : shelf) s.setHighShelf(fs, dampHz, 0.7071, -1.5);
             double v = in + noise.next();
             for (int k = 0; k < 4; ++k) v = diff[k].process(v, diffLen[k], 0.78);
             const double prev[2] = {fb[0], fb[1]};

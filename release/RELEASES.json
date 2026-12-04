@@ -178,5 +178,17 @@
     "update_img_bytes": 58273775,
     "update_img_sha256": "1115df923365a2d0463136b0d83fb33fa14602c224bf8aabfe7280ab2b6caa62",
     "notes": "Fix NAM PROFILER Page 2 PowerAmp knob default (50% preset value no longer triggers forced 1.85x PA_MODERN_6L6 overdrive; <=52% = OFF for 100% pure faithful NAM captures, >52% engages musical 0.70/0.55 selectable tube power stage for preamp-only captures)"
+  },
+  {
+    "version": "1.2.6",
+    "timestamp": "2026-12-04T17:39:19+01:00",
+    "branch": "main",
+    "commit": "692ca37",
+    "label": "RealAmpFeel-v2.8-ReverbsBBD",
+    "filename": "HeadRush gigboard Firmware Updater (RealAmpFeel-v2.8-ReverbsBBD) v1.2.6 (20261204-692ca37).exe",
+    "exe_bytes": 59569781,
+    "update_img_bytes": 58266475,
+    "update_img_sha256": "505cf937ab7b4d734cedfb0ff915ba60c827e80de49ba4bb5d47b9574ebcb33d",
+    "notes": "Fix Memory BBD normalized [0..1] delay offset (+0x5fc -> 32..1200ms); rebuild BigSky MX dual modulated Hadamard FDN (4ch Plate/Hall + 8ch Cloud); fix Golden Verb Spring65 decay & Plate140 damping; fix Blackhole dry-preserving mix & wet gain; scale DynDelay pre-delay cleanly across all 5 studio reverbs."
   }
 ]

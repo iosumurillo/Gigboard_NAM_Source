@@ -104,9 +104,10 @@ public:
                 const double sgn = ((c >> 1) & 1) ? -1.0 : 1.0;  // c%4 in {0,1} -> +, {2,3} -> -
                 if (c & 1) wR += sgn * ts; else wL += sgn * ts;
             }
-            wL = creamL_.process(wL * 0.55); wR = creamR_.process(wR * 0.55);
-            double dryG, wetG;
-            rackParallelMix(mix, dryG, wetG);
+            wL = creamL_.process(wL * 0.36); wR = creamR_.process(wR * 0.36);
+            // Dry-preserving ambient mix so Blackhole never swallows the dry guitar at 25..55% Mix
+            const double dryG = (mix <= 0.5) ? 1.0 : std::cos((mix - 0.5) * kPi);
+            const double wetG = std::sin(mix * 0.5 * kPi);
             outL[i] = static_cast<float>(dL * dryG + wL * wetG);
             outR[i] = static_cast<float>(dR * dryG + wR * wetG);
         }
