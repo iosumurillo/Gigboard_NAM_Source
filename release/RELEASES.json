@@ -166,5 +166,17 @@
     "update_img_bytes": 58268771,
     "update_img_sha256": "1c5eb2a1c2203b27a339e669b4ce4b83b44dd7a6f30345005862e18ec5ad90a1",
     "notes": "Restore natural phase-pure tone & clean .bss: fix ReactiveLoad otSlopeInv_ sag gain bug (+2.6dB nonlinear bass distortion), remove phase-lagged backEmf comb-filtering, disable coneBl IM distortion, fix CabPostStage .data bloat (2.53MB->1.15MB), soften Cab voicing (+0.8dB @ 2.6kHz / 7.5kHz gentle LPF), fix BLOOM_STUDIO preset overwriting analog_sustain=0"
+  },
+  {
+    "version": "1.2.5",
+    "timestamp": "2026-12-04T15:58:53+01:00",
+    "branch": "main",
+    "commit": "36e3c0b",
+    "label": "RealAmpFeel-v2.8-PureNAM",
+    "filename": "HeadRush gigboard Firmware Updater (RealAmpFeel-v2.8-PureNAM) v1.2.5 (20261204-36e3c0b).exe",
+    "exe_bytes": 59577283,
+    "update_img_bytes": 58273775,
+    "update_img_sha256": "1115df923365a2d0463136b0d83fb33fa14602c224bf8aabfe7280ab2b6caa62",
+    "notes": "Fix NAM PROFILER Page 2 PowerAmp knob default (50% preset value no longer triggers forced 1.85x PA_MODERN_6L6 overdrive; <=52% = OFF for 100% pure faithful NAM captures, >52% engages musical 0.70/0.55 selectable tube power stage for preamp-only captures)"
   }
 ]

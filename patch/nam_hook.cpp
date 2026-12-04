@@ -4685,27 +4685,26 @@ extern "C" void nam_process_amp(void* this_, uint32_t param2, float** input, uin
   ensure_dsp_config_watcher_started();
   auto cfg = dsp_config_store().load_rt();
   // Selectable PowerAmp knob on NAM PROFILER (Page 2, Engine GainB 0x9504):
-  // <10%=Off, 10..28%=Clean 6L6, 28..46%=British EL34, 46..64%=Modern 6L6,
-  // 64..82%=Class A EL84, >=82%=KT88 High.
-  if (poweramp_raw >= 0.10f)
+  // Default preset value is 50% (0.50), so <=52% = OFF (100% pure faithful NAM capture!).
+  // Turn above 52% for preamp-only NAM captures:
+  //   52..62%=Clean 6L6, 62..72%=British EL34, 72..82%=Modern 6L6,
+  //   82..91%=Class A EL84, >=91%=KT88 High.
+  if (poweramp_raw > 0.52f)
   {
     hr_dsp::PowerAmpTopology pa_topo = hr_dsp::PA_KT88_HIGH;
-    if (poweramp_raw < 0.28f)
+    if (poweramp_raw < 0.62f)
       pa_topo = hr_dsp::PA_CLEAN_6L6;
-    else if (poweramp_raw < 0.46f)
+    else if (poweramp_raw < 0.72f)
       pa_topo = hr_dsp::PA_BRITISH_EL34;
-    else if (poweramp_raw < 0.64f)
-      pa_topo = hr_dsp::PA_MODERN_6L6;
     else if (poweramp_raw < 0.82f)
+      pa_topo = hr_dsp::PA_MODERN_6L6;
+    else if (poweramp_raw < 0.91f)
       pa_topo = hr_dsp::PA_CLASS_A_EL84;
     cfg.poweramp_on_nam = true;
     cfg.poweramp_topo_override = static_cast<int32_t>(pa_topo);
-    // Stock amps already model a power stage, so default cfg uses subtle polish (0.72).
-    // Preamp-only NAM captures have no power stage at all, so drive the tube/NFB/sag
-    // response at full presence without affecting stock amps.
-    cfg.poweramp_intensity = std::max(cfg.poweramp_intensity, 1.85f);
-    cfg.poweramp_sag = std::max(cfg.poweramp_sag, 1.65f);
-    cfg.poweramp_nfb_depth = std::max(cfg.poweramp_nfb_depth, 1.50f);
+    cfg.poweramp_intensity = std::max(cfg.poweramp_intensity, 0.70f);
+    cfg.poweramp_sag = std::max(cfg.poweramp_sag, 0.55f);
+    cfg.poweramp_nfb_depth = std::max(cfg.poweramp_nfb_depth, 0.85f);
   }
   apply_amp_output_stage(this_, self, amp_type, amp_type_b, output, numChannels, numFrames, cfg,
                          AmpStageRoute::NamAmp, presence_raw, depth_raw,
