@@ -129,6 +129,12 @@ static const char* const MOD_TAIL =
   "  _write_rv \"VENTRIS DUAL\" \"WIDE ROOM SPILLOVER.block\" \"Ventris Dual\" 25 70 50 28 7200 90 42 75 false 95\n"
   "  _write_rv \"BLACKHOLE\" \"+DEFAULT BLACKHOLE.block\" \"Blackhole\" 0 30 50 75 6000 90 48 18 false 70\n"
   "  _write_rv \"BLACKHOLE\" \"REVERSE GRAVITY VOID.block\" \"Blackhole\" 20 40 55 15 5500 90 55 25 false 85\n"
+  "  _write_rv \"LEAD STUDIO\" \"+DEFAULT LEAD STUDIO.block\" \"Lead Studio\" 420 45 25 42 3800 180 32 75 true 28\n"
+  "  _write_rv \"LEAD STUDIO\" \"LIQUID SOLO PINGPONG.block\" \"Lead Studio\" 460 55 35 48 3400 200 36 75 true 35\n"
+  "  _write_rv \"LEAD STUDIO\" \"ANDY DUAL STEREO.block\" \"Lead Studio\" 380 40 20 40 4200 160 30 75 false 25\n"
+  "  _write_rv \"AMBIENT CLEAN\" \"+DEFAULT AMBIENT CLEAN.block\" \"Ambient Clean\" 1200 20 25 52 5200 140 38 75 true 45\n"
+  "  _write_rv \"AMBIENT CLEAN\" \"VELVET CLEAN HALL.block\" \"Ambient Clean\" 1400 0 20 48 4800 150 35 75 false 40\n"
+  "  _write_rv \"AMBIENT CLEAN\" \"SILK SHIMMER CLOUD.block\" \"Ambient Clean\" 1600 35 30 68 5800 130 44 100 true 55\n"
   "fi\n";
 
 #define OLD_EXEC "systemd-inhibit --what=handle-power-key /usr/Evil/Evil"

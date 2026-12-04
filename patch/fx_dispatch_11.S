@@ -18,9 +18,9 @@
     .syntax unified
     .arm
 
-    .equ NUM_FX,      11
-    .equ MAX_FX_IDX,  10
-    .equ MAX_FX_ID,   178
+    .equ NUM_FX,      13
+    .equ MAX_FX_IDX,  12
+    .equ MAX_FX_ID,   180
 
 // PIC-safe PC-relative symbol address load (zero textrels, touches only \reg).
 .macro LOAD_LOCAL reg, sym
@@ -103,6 +103,8 @@ g_modfac_entries:
     .word 0, 100, 0, str_golden_verb
     .word 0, 101, 0, str_ventris_dual
     .word 0, 102, 0, str_blackhole
+    .word 0, 103, 0, str_lead_studio
+    .word 0, 104, 0, str_ambient_clean
 
 g_fx_proc_hooks:
     .word nam_process_wake_chorus
@@ -116,6 +118,8 @@ g_fx_proc_hooks:
     .word nam_process_golden_verb
     .word nam_process_ventris_dual
     .word nam_process_blackhole
+    .word nam_process_lead_studio
+    .word nam_process_ambient_clean
 
 g_fx_ui_desc_hook:
     .word nam_resolve_fx_ui_desc
@@ -124,28 +128,33 @@ g_fx_name_ptrs:
     .word str_wake_chorus, str_rockstar, str_spacetape, str_delay2290
     .word str_memorybbd, str_hyperluminal, str_bigsky_mx, str_mercuryx
     .word str_golden_verb, str_ventris_dual, str_blackhole
+    .word str_lead_studio, str_ambient_clean
 
 g_fx_tag_ptrs:
     .word str_wake_chr, str_rockstar_tag, str_spacetape_tag, str_delay2290_tag
     .word str_memorybbd_tag, str_hyperlum_tag, str_bigsky_tag, str_mercuryx_tag
     .word str_golden_tag, str_ventris_tag, str_blackhole_tag
+    .word str_lead_tag, str_ambient_tag
 
 g_fx_dir_ptrs:
     .word str_wake_chorus_dir, str_rockstar_dir, str_spacetape_dir, str_delay2290_dir
     .word str_memorybbd_dir, str_hyperluminal_dir, str_bigsky_dir, str_mercuryx_dir
     .word str_golden_dir, str_ventris_dir, str_blackhole_dir
+    .word str_lead_dir, str_ambient_dir
 
 g_proc_tramp_ptrs:
     .word wake_process_trampoline, rockstar_process_trampoline, spacetape_process_trampoline
     .word delay2290_process_trampoline, memorybbd_process_trampoline, hyperluminal_process_trampoline
     .word bigsky_process_trampoline, mercuryx_process_trampoline, golden_process_trampoline
     .word ventris_process_trampoline, blackhole_process_trampoline
+    .word leadstudio_process_trampoline, ambientclean_process_trampoline
 
 g_slot19_tramp_ptrs:
     .word wake_slot19_trampoline, rockstar_slot19_trampoline, spacetape_slot19_trampoline
     .word delay2290_slot19_trampoline, memorybbd_slot19_trampoline, hyperluminal_slot19_trampoline
     .word bigsky_slot19_trampoline, mercuryx_slot19_trampoline, golden_slot19_trampoline
     .word ventris_slot19_trampoline, blackhole_slot19_trampoline
+    .word leadstudio_slot19_trampoline, ambientclean_slot19_trampoline
 
 // =====================================================================
 // .text: All 28 Evil detour handlers + 11 process/slot19 trampolines
@@ -217,6 +226,8 @@ PROC_TRAMP mercuryx_process_trampoline,      7
 PROC_TRAMP golden_process_trampoline,        8
 PROC_TRAMP ventris_process_trampoline,       9
 PROC_TRAMP blackhole_process_trampoline,    10
+PROC_TRAMP leadstudio_process_trampoline,   11
+PROC_TRAMP ambientclean_process_trampoline, 12
 
 wake_slot19_trampoline:         mov ip, #0;  b common_slot19_tramp
 rockstar_slot19_trampoline:     mov ip, #1;  b common_slot19_tramp
@@ -229,6 +240,8 @@ mercuryx_slot19_trampoline:     mov ip, #7;  b common_slot19_tramp
 golden_slot19_trampoline:       mov ip, #8;  b common_slot19_tramp
 ventris_slot19_trampoline:      mov ip, #9;  b common_slot19_tramp
 blackhole_slot19_trampoline:    mov ip, #10; b common_slot19_tramp
+leadstudio_slot19_trampoline:   mov ip, #11; b common_slot19_tramp
+ambientclean_slot19_trampoline: mov ip, #12; b common_slot19_tramp
 
 clone_vtable_if_zero:
     push {r4, r5, lr}
@@ -319,16 +332,16 @@ modfac_custom:
 
 modfac_rtti_tbl:
     .word 0x017dc7a8, 0x017dc7a8, 0x017dcba8, 0x017dcb08, 0x017dca88, 0x017dcae8
-    .word 0x017dcb08, 0x017dcb08, 0x017dcb08, 0x017dcb08, 0x017dcb08
+    .word 0x017dcb08, 0x017dcb08, 0x017dcb08, 0x017dcb08, 0x017dcb08, 0x017dcb08, 0x017dcb08
 stock_dsp_vt_tbl:
     .word 0x017de434, 0x017de434, 0x017df634, 0x017df364, 0x017df124, 0x017df2d4
-    .word 0x017df364, 0x017df364, 0x017df364, 0x017df364, 0x017df364
+    .word 0x017df364, 0x017df364, 0x017df364, 0x017df364, 0x017df364, 0x017df364, 0x017df364
 stock_eng_vt_tbl:
     .word 0x017eba54, 0x017eba54, 0x017eebec, 0x017eeaf0, 0x017ee9f0, 0x017eea70
-    .word 0x017eeaf0, 0x017eeaf0, 0x017eeaf0, 0x017eeaf0, 0x017eeaf0
+    .word 0x017eeaf0, 0x017eeaf0, 0x017eeaf0, 0x017eeaf0, 0x017eeaf0, 0x017eeaf0, 0x017eeaf0
 orig_slot19_tbl:
     .word 0x00289de8, 0x00289de8, 0x00294fd0, 0x00292b48, 0x002932e8, 0x00297530
-    .word 0x00292b48, 0x00292b48, 0x00292b48, 0x00292b48, 0x00292b48
+    .word 0x00292b48, 0x00292b48, 0x00292b48, 0x00292b48, 0x00292b48, 0x00292b48, 0x00292b48
 
 addr_modfac_jump_table:     .word 0x001e88b8
 addr_modfac_default:        .word 0x001ea3c0
@@ -602,7 +615,7 @@ addr_cxx11_str_ctor:       .word 0x00577eb4
 addr_allfx_epilogue_cont:  .word 0x005e8890
 
 custom_tpl_tbl:
-    .byte 71, 71, 97, 105, 103, 13, 105, 105, 105, 105, 105
+    .byte 71, 71, 97, 105, 103, 13, 105, 105, 105, 105, 105, 105, 105
     .balign 4
 
 // [7] name_tbl1 lookup @ 0x7a0dc
@@ -977,6 +990,8 @@ str_mercuryx:              .asciz "MercuryX"
 str_golden_verb:           .asciz "Golden Verb"
 str_ventris_dual:          .asciz "Ventris Dual"
 str_blackhole:             .asciz "Blackhole"
+str_lead_studio:           .asciz "Lead Studio"
+str_ambient_clean:         .asciz "Ambient Clean"
 
 str_wake_chr:              .asciz "Wake Chr"
 str_rockstar_tag:          .asciz "RockStar"
@@ -989,6 +1004,8 @@ str_mercuryx_tag:          .asciz "MercuryX"
 str_golden_tag:            .asciz "Gld Verb"
 str_ventris_tag:           .asciz "Ventris"
 str_blackhole_tag:         .asciz "Blkhole"
+str_lead_tag:              .asciz "Lead Dly"
+str_ambient_tag:           .asciz "Amb Cln"
 
 str_wake_chorus_dir:       .asciz "Wake Chorus/"
 str_rockstar_dir:          .asciz "RockStar/"
@@ -1001,3 +1018,5 @@ str_mercuryx_dir:          .asciz "MercuryX/"
 str_golden_dir:            .asciz "Golden Verb/"
 str_ventris_dir:           .asciz "Ventris Dual/"
 str_blackhole_dir:         .asciz "Blackhole/"
+str_lead_dir:              .asciz "Lead Studio/"
+str_ambient_dir:           .asciz "Ambient Clean/"

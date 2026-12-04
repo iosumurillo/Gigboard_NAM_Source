@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <cstring>
 
+#include "../dsp_studio/ambient_clean_reverb.hpp"
 #include "../dsp_studio/blackhole_reverb.hpp"
 #include "../dsp_studio/dual_hybrid_reverb.hpp"
 #include "../dsp_studio/dual_spillover_reverb.hpp"
+#include "../dsp_studio/lead_solo_delay.hpp"
 #include "../dsp_studio/mercury_dynamic_reverb.hpp"
 #include "../dsp_studio/vintage_triple_reverb.hpp"
 #include "dsp_common.h"
@@ -233,6 +235,30 @@ public:
     }
 };
 
+class LeadStudioInstance : public ReverbInstanceBase<sgdsp::LeadSoloDelayEffect> {
+public:
+    LeadStudioInstance() {}
+    void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
+                       int num_frames, double fs, bool bypassed,
+                       const sgdsp::LeadSoloDelayEffect::Parameters& p, bool trails) noexcept {
+        ensure_prepared(fs);
+        fx_.setParameters(p);
+        process_common(in_l, in_r, out_l, out_r, num_frames, fs, bypassed, trails);
+    }
+};
+
+class AmbientCleanInstance : public ReverbInstanceBase<sgdsp::AmbientCleanReverbEffect> {
+public:
+    AmbientCleanInstance() {}
+    void process_block(const float* in_l, const float* in_r, float* out_l, float* out_r,
+                       int num_frames, double fs, bool bypassed,
+                       const sgdsp::AmbientCleanReverbEffect::Parameters& p, bool trails) noexcept {
+        ensure_prepared(fs);
+        fx_.setParameters(p);
+        process_common(in_l, in_r, out_l, out_r, num_frames, fs, bypassed, trails);
+    }
+};
+
 inline InstancePool<BigSkyMxInstance, 4>& bigsky_mx_pool() {
     static InstancePool<BigSkyMxInstance, 4> pool;
     return pool;
@@ -253,6 +279,14 @@ inline InstancePool<BlackholeInstance, 4>& blackhole_pool() {
     static InstancePool<BlackholeInstance, 4> pool;
     return pool;
 }
+inline InstancePool<LeadStudioInstance, 4>& lead_studio_pool() {
+    static InstancePool<LeadStudioInstance, 4> pool;
+    return pool;
+}
+inline InstancePool<AmbientCleanInstance, 4>& ambient_clean_pool() {
+    static InstancePool<AmbientCleanInstance, 4> pool;
+    return pool;
+}
 
 inline void prewarm_reverb_pools(double fs = 48000.0) {
     for (auto& s : bigsky_mx_pool().slots) s.state.prewarm(fs);
@@ -260,6 +294,8 @@ inline void prewarm_reverb_pools(double fs = 48000.0) {
     for (auto& s : golden_verb_pool().slots) s.state.prewarm(fs);
     for (auto& s : ventris_dual_pool().slots) s.state.prewarm(fs);
     for (auto& s : blackhole_pool().slots) s.state.prewarm(fs);
+    for (auto& s : lead_studio_pool().slots) s.state.prewarm(fs);
+    for (auto& s : ambient_clean_pool().slots) s.state.prewarm(fs);
 }
 
 }  // namespace hr_dsp

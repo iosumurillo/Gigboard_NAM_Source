@@ -4983,6 +4983,8 @@ static constexpr uint32_t kFxMercuryXId = 175u;
 static constexpr uint32_t kFxGoldenVerbId = 176u;
 static constexpr uint32_t kFxVentrisDualId = 177u;
 static constexpr uint32_t kFxBlackholeId = 178u;
+static constexpr uint32_t kFxLeadStudioId = 179u;
+static constexpr uint32_t kFxAmbientCleanId = 180u;
 static constexpr size_t kFxWakeChorusSlots = 6u;  // Rate, Depth, Octave/Dimension, Mix, Sync, Null
 static constexpr size_t kFxDelayUiMaxSlots = 18u; // Generous bound for TapeEcho / DynDelay / BBDDelay / Dyn3Comp + null
 static AmpUiSlot g_wake_ui_descs[kFxWakeChorusSlots]{};
@@ -4996,6 +4998,8 @@ static AmpUiSlot g_mercuryx_ui_descs[kFxDelayUiMaxSlots]{};
 static AmpUiSlot g_goldenverb_ui_descs[kFxDelayUiMaxSlots]{};
 static AmpUiSlot g_ventrisdual_ui_descs[kFxDelayUiMaxSlots]{};
 static AmpUiSlot g_blackhole_ui_descs[kFxDelayUiMaxSlots]{};
+static AmpUiSlot g_leadstudio_ui_descs[kFxDelayUiMaxSlots]{};
+static AmpUiSlot g_ambientclean_ui_descs[kFxDelayUiMaxSlots]{};
 
 static float read_finite_float_clamped(const void* base, size_t offset, float lo, float hi, float fallback)
 {
@@ -5145,6 +5149,29 @@ static void ensure_wake_ui_desc_initialized(const AmpUiSlot* const* stock_fx_tbl
       relabel_ui_prop(g_blackhole_ui_descs, kFxDelayUiMaxSlots, "EnvMix", {"Low Shelf", "Low", "Low", "", "Low"});
       relabel_ui_prop(g_blackhole_ui_descs, kFxDelayUiMaxSlots, "HiCut", {"HighShelf", "High", "High", "", "High"});
 
+      // Lead Studio (from Dyn Delay 105)
+      copy_fx_ui_desc_table(stock_fx_tbl, kFxDynDelayTemplateId, g_leadstudio_ui_descs, kFxDelayUiMaxSlots);
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "Delay", {"Time", "Time", "Time", "", "Time"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "Stereo", {"Ping-Pong", "PPong", "PP", "PP", "PP"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "Feedback", {"Repeats", "Rpts", "Rpts", "", "Rpts"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "Ratio", {"Tap Ratio", "Ratio", "Rat", "", "Ratio"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "Width", {"Mod Depth", "Mod", "Mod", "", "Mod"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "EnvFbk", {"Ducking", "Duck", "Duck", "", "Duck"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "EnvMix", {"Halo Smear", "Halo", "Halo", "", "Halo"});
+      relabel_ui_prop(g_leadstudio_ui_descs, kFxDelayUiMaxSlots, "EnvRate", {"Duck Rel", "Rel", "Rel", "", "Rel"});
+
+      // Ambient Clean (from Dyn Delay 105)
+      copy_fx_ui_desc_table(stock_fx_tbl, kFxDynDelayTemplateId, g_ambientclean_ui_descs, kFxDelayUiMaxSlots);
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "Delay", {"Pre-Delay", "PreDly", "PreDly", "", "PreDly"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "Stereo", {"Shimmer", "Shim", "Shm", "Shm", "Shm"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "Feedback", {"Decay", "Decay", "Dec", "", "Decay"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "Ratio", {"Size", "Size", "Size", "", "Size"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "Width", {"Mod Depth", "Mod", "Mod", "", "Mod"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "EnvFbk", {"Air Halo", "Air", "Air", "", "Air"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "EnvMix", {"Bloom Duck", "Bloom", "Blm", "", "Bloom"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "EnvRate", {"Mod Rate", "Rate", "Rate", "", "Rate"});
+      relabel_ui_prop(g_ambientclean_ui_descs, kFxDelayUiMaxSlots, "HiCut", {"Damping", "Damp", "Damp", "", "Damp"});
+
       g_wake_ui_desc_ready.store(true, std::memory_order_release);
     }
   }
@@ -5268,11 +5295,13 @@ extern "C" const void* nam_resolve_fx_ui_desc(uint32_t fx_id, const void* const*
     return g_wake_ui_desc_ready.load(std::memory_order_acquire) ? static_cast<const void*>(g_hyperluminal_ui_descs)
                                                                 : static_cast<const void*>(tbl[kFxDyn3CompTemplateId]);
   }
-  if (fx_id >= kFxBigSkyMxId && fx_id <= kFxBlackholeId)
+  if (fx_id >= kFxBigSkyMxId && fx_id <= kFxAmbientCleanId)
   {
     ensure_wake_ui_desc_initialized(tbl);
-    static AmpUiSlot* const kRevDescs[5] = {
-      g_bigsky_ui_descs, g_mercuryx_ui_descs, g_goldenverb_ui_descs, g_ventrisdual_ui_descs, g_blackhole_ui_descs
+    static AmpUiSlot* const kRevDescs[7] = {
+      g_bigsky_ui_descs,      g_mercuryx_ui_descs,  g_goldenverb_ui_descs,
+      g_ventrisdual_ui_descs, g_blackhole_ui_descs, g_leadstudio_ui_descs,
+      g_ambientclean_ui_descs
     };
     return g_wake_ui_desc_ready.load(std::memory_order_acquire)
              ? static_cast<const void*>(kRevDescs[fx_id - kFxBigSkyMxId])
@@ -5717,6 +5746,83 @@ extern "C" void nam_process_blackhole(void* this_, uint32_t /*param2*/, float** 
   p.mix = read_finite_float_clamped(this_, 0x3d8u, 0.0f, 1.0f, 0.50f);
   p.trails = io.trails;
   inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, fs, io.bypassed, p);
+  if (!io.bypassed || io.trails)
+    advertise_fx_stereo_out(io, flags);
+}
+
+extern "C" void nam_process_lead_studio(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                        float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
+    return;
+  hr_dsp::LeadStudioInstance* inst = hr_dsp::lead_studio_pool().try_get(this_);
+  if (!inst)
+  {
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
+    return;
+  }
+  const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
+  const float raw_lc = read_finite_float_clamped(this_, 0x39cu, 0.0f, 2000.0f, 180.0f);
+  const float raw_hc = read_finite_float_clamped(this_, 0x3a8u, 0.0f, 20000.0f, 3800.0f);
+  const float raw_rel = read_finite_float_clamped(this_, 0x3ccu, 0.0f, 5.0f, 0.30f);
+
+  sgdsp::LeadSoloDelayEffect::Parameters p{};
+  p.delayMs = read_finite_float_clamped(this_, 0x368u, 40.0f, 1500.0f, 420.0f);
+  p.pingPong = read_u8_flag(this_, 0x374u);
+  p.feedback = read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.42f) * 0.92f;
+  p.ratio = std::clamp(read_finite_float_clamped(this_, 0x384u, 0.50f, 1.00f, 0.75f), 0.50f, 1.00f);
+  p.modDepth = read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.28f);
+  p.loCutHz = (raw_lc > 1.5f) ? std::clamp(raw_lc, 60.0f, 800.0f) : (60.0f + raw_lc * 740.0f);
+  p.hiCutHz = (raw_hc > 1.5f) ? std::clamp(raw_hc, 1500.0f, 10000.0f) : (1500.0f + raw_hc * 8500.0f);
+  p.ducking = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.45f);
+  p.haloSmear = read_finite_float_clamped(this_, 0x3c0u, 0.0f, 1.0f, 0.25f);
+  p.duckReleaseMs = 80.0f + std::clamp(raw_rel, 0.0f, 1.0f) * 370.0f;
+  p.mix = read_finite_float_clamped(this_, 0x3d8u, 0.0f, 1.0f, 0.32f);
+
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, fs, io.bypassed, p, io.trails);
+  if (!io.bypassed || io.trails)
+    advertise_fx_stereo_out(io, flags);
+}
+
+extern "C" void nam_process_ambient_clean(void* this_, uint32_t /*param2*/, float** input, uint32_t numChannels,
+                                          float** output, int32_t numFrames, uint32_t* flags, void* /*ctx*/)
+{
+  flush_denormals_to_zero();
+  FxStereoIo io{};
+  if (!resolve_fx_stereo_io(this_, input, numChannels, output, numFrames, flags, io))
+    return;
+  hr_dsp::AmbientCleanInstance* inst = hr_dsp::ambient_clean_pool().try_get(this_);
+  if (!inst)
+  {
+    hr_dsp::copy_bypass_passthrough(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, true, io.out_r != nullptr);
+    return;
+  }
+  const float fs = read_finite_float_clamped(this_, 0x2b0u, 44100.0f, 96000.0f, 48000.0f);
+  const float raw_lc = read_finite_float_clamped(this_, 0x39cu, 0.0f, 2000.0f, 140.0f);
+  const float raw_hc = read_finite_float_clamped(this_, 0x3a8u, 0.0f, 20000.0f, 5200.0f);
+  const float raw_rate = read_finite_float_clamped(this_, 0x3ccu, 0.0f, 5.0f, 0.25f);
+  const float fb = read_finite_float_clamped(this_, 0x378u, 0.0f, 1.0f, 0.45f);
+  const float ratio_raw = read_finite_float_clamped(this_, 0x384u, 0.0f, 1.5f, 0.75f);
+
+  sgdsp::AmbientCleanReverbEffect::Parameters p{};
+  // Scale DynDelay 0..4000ms -> 0..120ms musical pre-delay (stock default 375ms -> ~11ms; 1260ms -> 38ms)
+  p.preDelayMs = (read_finite_float_clamped(this_, 0x368u, 0.0f, 4000.0f, 375.0f) / 4000.0f) * 120.0f;
+  p.shimmerOn = read_u8_flag(this_, 0x374u);
+  // Log decay curve: 0.8s .. 16.0s (fb=0.45 -> ~3.1s, fb=0.60 -> ~4.8s, fb=0.80 -> ~8.8s)
+  p.decaySec = 0.8f * std::pow(20.0f, fb);
+  p.size = 0.65f + std::clamp(ratio_raw / 1.5f, 0.0f, 1.0f) * 0.80f;
+  p.modDepth = read_finite_float_clamped(this_, 0x390u, 0.0f, 1.0f, 0.45f);
+  p.loCutHz = (raw_lc > 1.5f) ? std::clamp(raw_lc, 60.0f, 400.0f) : (60.0f + raw_lc * 340.0f);
+  p.dampingHz = (raw_hc > 1.5f) ? std::clamp(raw_hc, 1800.0f, 11000.0f) : (1800.0f + raw_hc * 9200.0f);
+  const float air_raw = read_finite_float_clamped(this_, 0x3b4u, 0.0f, 1.0f, 0.18f);
+  p.airHalo = (air_raw < 0.01f) ? 0.18f : air_raw;
+  p.bloomDuck = read_finite_float_clamped(this_, 0x3c0u, 0.0f, 1.0f, 0.25f);
+  p.modRateHz = 0.15f + std::clamp(raw_rate, 0.0f, 1.0f) * 1.35f;
+  p.mix = read_finite_float_clamped(this_, 0x3d8u, 0.0f, 1.0f, 0.38f);
+
+  inst->process_block(io.in_l, io.in_r, io.out_l, io.out_r, numFrames, fs, io.bypassed, p, io.trails);
   if (!io.bypassed || io.trails)
     advertise_fx_stereo_out(io, flags);
 }
